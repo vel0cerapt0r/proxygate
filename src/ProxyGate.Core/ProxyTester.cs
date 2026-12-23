@@ -42,6 +42,9 @@ public static class ProxyTester
         "x-proxyuser-ip", "proxy-client-ip", "wl-proxy-client-ip", "http-client-ip", "x-forwarded",
     };
 
+    /// Accept only certificates validated by the operating system trust chain and hostname checks.
+    public static bool IsCertificateTrusted(SslPolicyErrors errors) => errors == SslPolicyErrors.None;
+
     public static bool IsProxyHeader(string name) => ProxyHeaders.Contains(name);
 
     public static bool IsLeakHeader(string name) => LeakHeaders.Contains(name);
@@ -97,7 +100,7 @@ public static class ProxyTester
             stream = new NetworkStream(sock, ownsSocket: true);
             if (target.Scheme == Uri.UriSchemeHttps)
             {
-                var ssl = new SslStream(stream, leaveInnerStreamOpen: false, (_, _, _, _) => true);
+                var ssl = new SslStream(stream, leaveInnerStreamOpen: false, (_, _, _, errors) => IsCertificateTrusted(errors));
                 await ssl.AuthenticateAsClientAsync(
                     new SslClientAuthenticationOptions { TargetHost = target.Host }, token).ConfigureAwait(false);
                 stream = ssl;
@@ -187,7 +190,7 @@ public static class ProxyTester
 
             if (useTls)
             {
-                var ssl = new SslStream(stream, leaveInnerStreamOpen: true, (_, _, _, _) => true);
+                var ssl = new SslStream(stream, leaveInnerStreamOpen: true, (_, _, _, errors) => IsCertificateTrusted(errors));
                 await ssl.AuthenticateAsClientAsync(
                     new SslClientAuthenticationOptions { TargetHost = target.Host }, token).ConfigureAwait(false);
                 stream = ssl;
