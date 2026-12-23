@@ -101,6 +101,8 @@ public sealed class AppSettings
     public int MaxProfiles { get; set; } = 20000;
     /// Remove a proxy after it was absent from its source list N downloads in a row (0 = never).
     public int StaleMisses { get; set; } = 3;
+    /// Enable background refreshes of source lists. Off by default; manual downloads remain available.
+    public bool AutoRefreshSources { get; set; } = false;
     /// Download scheduled source lists at program start (false = first run after the source interval).
     public bool DownloadOnStartup { get; set; } = false;
     /// Spread scheduled refreshes of different sources over this many minutes (0 = off).
