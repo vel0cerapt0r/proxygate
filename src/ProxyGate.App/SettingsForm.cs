@@ -87,10 +87,10 @@ public sealed class SettingsForm : Form
         AddRow(pList, "Пропусков до удаления (0 = выкл)", _staleMisses, ref ys, 80);
         ConfigureNum(_jitter, 0, 60, 1);
         AddRow(pList, "Разброс обновления, мин (0 = выкл)", _jitter, ref ys, 80);
-        _autoRefreshSources.Text = "Разрешить фоновую сетевую активность";
-        _autoRefreshSources.Location = new Point(16, ys + 2);
-        _autoRefreshSources.AutoSize = true;
-        pList.Controls.Add(_autoRefreshSources);
+        _allowBackgroundNetwork.Text = "Разрешить фоновую сетевую активность";
+        _allowBackgroundNetwork.Location = new Point(16, ys + 2);
+        _allowBackgroundNetwork.AutoSize = true;
+        pList.Controls.Add(_allowBackgroundNetwork);
         ys += 30;
         _downloadOnStartup.Text = "Скачивать списки при запуске (по расписанию)";
         _downloadOnStartup.Location = new Point(16, ys + 2);
@@ -214,7 +214,7 @@ public sealed class SettingsForm : Form
         _maxProfiles.Value = Math.Clamp(_s.MaxProfiles, 0, 1000000);
         _staleMisses.Value = Math.Clamp(_s.StaleMisses, 0, 100);
         _jitter.Value = Math.Clamp(_s.SourceJitterMinutes, 0, 60);
-        _autoRefreshSources.Checked = _s.AllowBackgroundNetwork;
+        _allowBackgroundNetwork.Checked = _s.AllowBackgroundNetwork;
         _downloadOnStartup.Checked = _s.DownloadOnStartup;
         _preferLatency.Checked = _s.PreferLowestLatency;
         var only = ProxySelector.ParseKind(_s.OnlyKind);
@@ -319,7 +319,7 @@ public sealed class SettingsForm : Form
         _s.MaxProfiles = (int)_maxProfiles.Value;
         _s.StaleMisses = (int)_staleMisses.Value;
         _s.SourceJitterMinutes = (int)_jitter.Value;
-        _s.AutoRefreshSources = _autoRefreshSources.Checked;
+        _s.AllowBackgroundNetwork = _allowBackgroundNetwork.Checked;
         _s.DownloadOnStartup = _downloadOnStartup.Checked;
         _s.PreferLowestLatency = _preferLatency.Checked;
         _s.OnlyKind = _onlyKind.SelectedIndex <= 0 ? "" : Kinds.WireName((ProxyKind)(_onlyKind.SelectedIndex - 1));
