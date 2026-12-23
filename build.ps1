@@ -54,6 +54,6 @@ if ($signPfx -or $signThumb) {
 
 $zip = Join-Path $PSScriptRoot "ProxyGate-1.5.1-Portable-win-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path (Join-Path $PSScriptRoot "dist\\*") -DestinationPath $zip -Force
+Compress-Archive -Path (Join-Path $PSScriptRoot "dist\*") -DestinationPath $zip -Force
 Write-Host "Done: $zip"
 Get-FileHash $zip -Algorithm SHA256
