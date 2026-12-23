@@ -31,6 +31,16 @@ public sealed class ProxySourceDef
     public ProxySourceDef Clone() => (ProxySourceDef)MemberwiseClone();
 }
 
+/// Controls whether downloading source lists is allowed to trigger a proxy scan.
+public static class ProxyDownloadPolicy
+{
+    /// Manual downloads never scan proxies. Scheduled background downloads may do so only when
+    /// both background network activity and the explicit auto-check option are enabled.
+    public static bool ShouldAutoCheckNew(bool scheduled, bool allowBackgroundNetwork,
+        bool autoCheckNew, int addedCount) =>
+        scheduled && allowBackgroundNetwork && autoCheckNew && addedCount > 0;
+}
+
 public sealed record SourceFetchResult(ProxySourceDef Source, List<ProxyProfile> List, string Error,
     bool NotModified = false, string? ETag = null, string? LastModified = null);
 

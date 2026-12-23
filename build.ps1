@@ -1,10 +1,10 @@
-# Build ProxyGate for Windows x64 (single self-contained exe, without compression).
+# Build ProxyGate for Windows x64 as a self-contained portable folder and ZIP.
 # Requires .NET SDK 8: https://dotnet.microsoft.com/download/dotnet/8.0
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 dotnet run --project tests\CoreCheck -c Release
 if ($LASTEXITCODE -ne 0) { throw "Core checks failed" }
-dotnet publish src\ProxyGate.App -c Release -r win-x64 -o dist -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false -p:PublishTrimmed=false -p:PublishReadyToRun=false -p:EnableWindowsTargeting=true
+dotnet publish src\ProxyGate.App -c Release -r win-x64 --self-contained true -o dist -p:PublishSingleFile=false -p:IncludeNativeLibrariesForSelfExtract=false -p:PublishTrimmed=false -p:PublishReadyToRun=false -p:EnableWindowsTargeting=true
 if ($LASTEXITCODE -ne 0) { throw "Publish failed" }
 
 # Authenticode signing (optional but recommended).
@@ -52,4 +52,8 @@ if ($signPfx -or $signThumb) {
     Write-Host "Signing skipped: set PROXYGATE_SIGN_PFX or PROXYGATE_SIGN_THUMBPRINT to sign the exe. An unsigned exe gets less AV leeway."
 }
 
-Write-Host "Done: $PSScriptRoot\dist\ProxyGate.exe"
+$zip = Join-Path $PSScriptRoot "ProxyGate-1.5.1-Portable-win-x64.zip"
+if (Test-Path $zip) { Remove-Item $zip -Force }
+Compress-Archive -Path (Join-Path $PSScriptRoot "dist\*") -DestinationPath $zip -Force
+Write-Host "Done: $zip"
+Get-FileHash $zip -Algorithm SHA256
