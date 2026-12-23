@@ -1805,7 +1805,7 @@ public sealed class MainForm : Form
 
     private Task DownloadDueSourcesAsync()
     {
-        if (_downloading) return Task.CompletedTask;
+        if (!_settings.AutoRefreshSources || _downloading) return Task.CompletedTask;
         // With "do not download at startup" a never loaded source waits for its interval from the program start.
         DateTime? fallback = _settings.DownloadOnStartup ? null : _startedUtc;
         int jitter = Math.Max(0, _settings.SourceJitterMinutes);
@@ -1818,7 +1818,7 @@ public sealed class MainForm : Form
     /// Downloads enabled scheduled sources that were never loaded (for example, right after they were added).
     private Task LoadNewSourcesAsync()
     {
-        if (_downloading) return Task.CompletedTask;
+        if (!_settings.AutoRefreshSources || _downloading) return Task.CompletedTask;
         var fresh = _settings.Sources
             .Where(s => s.Enabled && s.RefreshMinutes > 0 && string.IsNullOrWhiteSpace(s.LastLoadedUtc) &&
                         ProxySourceCatalog.IsValidUrl(s.Url))
