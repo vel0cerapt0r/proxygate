@@ -1905,7 +1905,7 @@ public sealed class MainForm : Form
             RefreshList();
             AppendLog($"Загрузка завершена: найдено {totalFound}, добавлено новых {totalAdded}" +
                       (notModified > 0 ? $", без изменений {notModified}" : "") + $". Всего в списке: {_profiles.Count}.");
-            if (_settings.AllowBackgroundNetwork && _settings.AutoCheckNew && added.Count > 0)
+            if (ProxyDownloadPolicy.ShouldAutoCheckNew(scheduled, _settings.AllowBackgroundNetwork, _settings.AutoCheckNew, added.Count))
             {
                 var alive = new HashSet<string>(_profiles.Select(p => p.Id));
                 var toCheck = added.Where(p => alive.Contains(p.Id)).ToList();
