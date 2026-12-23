@@ -69,9 +69,9 @@ public sealed class AppSettings
     public string TestUrl { get; set; } = "http://httpbin.org/get";
     public int TimeoutMs { get; set; } = 8000;
     /// Number of parallel check threads. Kept low so that mass checks do not look like a port scan to endpoint security.
-    public int Threads { get; set; } = 8;
+    public int Threads { get; set; } = 4;
     /// Pause after each proxy check done by one worker thread, in milliseconds (0 = off).
-    public int CheckDelayMs { get; set; } = 30;
+    public int CheckDelayMs { get; set; } = 100;
     public int KeepAliveIntervalSec { get; set; } = 15;
     public int AutoSwitchIntervalSec { get; set; } = 0;
     public string BypassList { get; set; } = "<local>";
@@ -90,19 +90,21 @@ public sealed class AppSettings
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? ProxySources { get; set; } = new(ProxySourceCatalog.Defaults);
     public string UpdateUrl { get; set; } = "";
-    public bool CheckUpdatesOnStartup { get; set; } = true;
+    public bool CheckUpdatesOnStartup { get; set; } = false;
     public string GeoUrl { get; set; } = "https://raw.githubusercontent.com/sapics/ip-location-db/main/dbip-country/dbip-country-ipv4.csv";
-    public bool AutoUpdateGeo { get; set; } = true;
+    public bool AutoUpdateGeo { get; set; } = false;
     /// Check new proxies right after their source lists are downloaded.
-    public bool AutoCheckNew { get; set; } = true;
+    public bool AutoCheckNew { get; set; } = false;
     /// Days used by "Delete dead older than N days".
     public int DeadRetentionDays { get; set; } = 7;
     /// Maximum number of proxies in the list (0 = no limit).
     public int MaxProfiles { get; set; } = 20000;
     /// Remove a proxy after it was absent from its source list N downloads in a row (0 = never).
     public int StaleMisses { get; set; } = 3;
+    /// Master opt-in for automatic network activity at startup and in the background. Manual actions remain available.
+    public bool AllowBackgroundNetwork { get; set; } = false;
     /// Download scheduled source lists at program start (false = first run after the source interval).
-    public bool DownloadOnStartup { get; set; } = true;
+    public bool DownloadOnStartup { get; set; } = false;
     /// Spread scheduled refreshes of different sources over this many minutes (0 = off).
     public int SourceJitterMinutes { get; set; } = 5;
     /// Countries allowed for automatic proxy selection (codes, comma separated; empty = all).

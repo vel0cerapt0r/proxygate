@@ -9,17 +9,16 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>ProxyGate.App</RootNamespace>
     <AssemblyName>ProxyGate</AssemblyName>
-    <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationManifest>ProxyGate.exe.manifest</ApplicationManifest>
-    <Version>1.5.0</Version>
+    <Version>1.5.1</Version>
     <Product>ProxyGate</Product>
     <AssemblyTitle>ProxyGate — менеджер и переключатель прокси</AssemblyTitle>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
-    <PublishSingleFile>true</PublishSingleFile>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishSingleFile>false</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
