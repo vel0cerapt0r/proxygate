@@ -39,6 +39,8 @@ public sealed class ProxyProfile
     public string ExitIp { get; set; } = "";
     public string Country { get; set; } = "";
     public string LastChecked { get; set; } = "";
+    /// Marked as favorite by the user (kept in the "Избранное" folder).
+    public bool Favorite { get; set; }
     /// URL of the source list that added this proxy (empty for manual profiles).
     public string Source { get; set; } = "";
     /// How many consecutive downloads of the source list did not contain this proxy.
@@ -58,6 +60,7 @@ public sealed class ProxyProfile
         Password = Password,
         Group = Group,
         Note = Note,
+        Favorite = Favorite,
     };
 }
 
@@ -65,7 +68,10 @@ public sealed class AppSettings
 {
     public string TestUrl { get; set; } = "http://httpbin.org/get";
     public int TimeoutMs { get; set; } = 8000;
-    public int Threads { get; set; } = 32;
+    /// Number of parallel check threads. Kept low so that mass checks do not look like a port scan to endpoint security.
+    public int Threads { get; set; } = 8;
+    /// Pause after each proxy check done by one worker thread, in milliseconds (0 = off).
+    public int CheckDelayMs { get; set; } = 30;
     public int KeepAliveIntervalSec { get; set; } = 15;
     public int AutoSwitchIntervalSec { get; set; } = 0;
     public string BypassList { get; set; } = "<local>";
