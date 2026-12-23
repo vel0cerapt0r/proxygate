@@ -519,8 +519,12 @@ Check(GeoDb.CountryName("de") == "Германия" && GeoDb.CountryName("XX") =
 // ---------- new: updates ----------
 Check(Updates.IsNewer("1.1.0", "1.0.0") && Updates.IsNewer("v2.0", "1.9.9") && !Updates.IsNewer("1.0.0", "1.0.0") && !Updates.IsNewer("1.0.0", "1.0.1"), "version compare");
 Check(Updates.IsNewer("1.2.0-beta", "1.1.0") && !Updates.IsNewer("bad", "1.0.0"), "version compare edge cases");
-var man = Updates.ParseManifest("{\"version\":\"1.2.0\",\"url\":\"https://example.com/ProxyGate.exe\",\"sha256\":\"AB\",\"notes\":\"n\"}");
-Check(man != null && man.Version == "1.2.0" && man.Sha256 == "AB", "manifest parse");
+var validUpdateSha = new string('A', 64);
+var man = Updates.ParseManifest($"{{\"version\":\"1.2.0\",\"url\":\"https://example.com/ProxyGate.exe\",\"sha256\":\"{validUpdateSha}\",\"notes\":\"n\"}}");
+Check(man != null && man.Version == "1.2.0" && man.Sha256 == validUpdateSha, "manifest parse with required sha256");
+Check(Updates.ParseManifest("{\"version\":\"1.2.0\",\"url\":\"https://example.com/ProxyGate.exe\",\"sha256\":\"AB\"}") == null, "manifest rejects short sha256");
+Check(Updates.ParseManifest($"{{\"version\":\"1.2.0\",\"url\":\"http://example.com/ProxyGate.exe\",\"sha256\":\"{validUpdateSha}\"}}") == null, "manifest rejects non-HTTPS update");
+Check(Updates.ParseManifest("{\"version\":\"1.2.0\",\"url\":\"https://example.com/ProxyGate.exe\"}") == null, "manifest rejects missing sha256");
 Check(Updates.ParseManifest("{\"version\":\"1.2.0\",\"url\":\"ftp://x\"}") == null && Updates.ParseManifest("nope") == null && Updates.ParseManifest("") == null, "manifest rejects bad input");
 var tmpExe = Path.Combine(tmpDir, "sha.bin");
 File.WriteAllText(tmpExe, "hello");
@@ -730,7 +734,8 @@ Check(ProxyFolders.Ids.Length == 11 && ProxyFolders.Count(sortList, ProxyFolders
 var cloneFav = sortList[4].Clone();
 Check(cloneFav.Favorite && cloneFav.Host == sortList[4].Host && cloneFav.Id != sortList[4].Id, "clone keeps favorite flag");
 var newSettings = new AppSettings();
-Check(newSettings.Threads == 8 && newSettings.CheckDelayMs == 30, $"defaults: threads={newSettings.Threads} delay={newSettings.CheckDelayMs}");
+Check(newSettings.Threads == 4 && newSettings.CheckDelayMs == 100, $"defaults: threads={newSettings.Threads} delay={newSettings.CheckDelayMs}");
+Check(!newSettings.DownloadOnStartup && !newSettings.AutoUpdateGeo && !newSettings.AutoCheckNew && !newSettings.CheckUpdatesOnStartup, "defaults: automatic downloads, geo updates, mass checks and update checks are off");
 
 Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECK(S) FAILED");
 Environment.Exit(failures == 0 ? 0 : 1);
