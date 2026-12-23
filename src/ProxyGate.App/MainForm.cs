@@ -1664,7 +1664,7 @@ public sealed class MainForm : Form
             }
 
             bool need = force ||
-                        (_settings.AutoUpdateGeo && !string.IsNullOrWhiteSpace(_settings.GeoUrl) &&
+                        (_settings.AllowBackgroundNetwork && _settings.AutoUpdateGeo && !string.IsNullOrWhiteSpace(_settings.GeoUrl) &&
                          (!File.Exists(path) || DateTime.UtcNow - File.GetLastWriteTimeUtc(path) > TimeSpan.FromDays(7)));
 
             if (need)
@@ -1805,7 +1805,7 @@ public sealed class MainForm : Form
 
     private Task DownloadDueSourcesAsync()
     {
-        if (_downloading) return Task.CompletedTask;
+        if (!_settings.AllowBackgroundNetwork || _downloading) return Task.CompletedTask;
         // With "do not download at startup" a never loaded source waits for its interval from the program start.
         DateTime? fallback = _settings.DownloadOnStartup ? null : _startedUtc;
         int jitter = Math.Max(0, _settings.SourceJitterMinutes);
@@ -1818,7 +1818,7 @@ public sealed class MainForm : Form
     /// Downloads enabled scheduled sources that were never loaded (for example, right after they were added).
     private Task LoadNewSourcesAsync()
     {
-        if (_downloading) return Task.CompletedTask;
+        if (!_settings.AllowBackgroundNetwork || _downloading) return Task.CompletedTask;
         var fresh = _settings.Sources
             .Where(s => s.Enabled && s.RefreshMinutes > 0 && string.IsNullOrWhiteSpace(s.LastLoadedUtc) &&
                         ProxySourceCatalog.IsValidUrl(s.Url))
@@ -1905,7 +1905,7 @@ public sealed class MainForm : Form
             RefreshList();
             AppendLog($"Загрузка завершена: найдено {totalFound}, добавлено новых {totalAdded}" +
                       (notModified > 0 ? $", без изменений {notModified}" : "") + $". Всего в списке: {_profiles.Count}.");
-            if (_settings.AutoCheckNew && added.Count > 0)
+            if (_settings.AllowBackgroundNetwork && _settings.AutoCheckNew && added.Count > 0)
             {
                 var alive = new HashSet<string>(_profiles.Select(p => p.Id));
                 var toCheck = added.Where(p => alive.Contains(p.Id)).ToList();
@@ -2514,7 +2514,7 @@ public sealed class MainForm : Form
             _firstShown = true;
             if (_settings.DownloadOnStartup) _ = DownloadDueSourcesAsync();
             _ = InitGeoAsync(force: false);
-            if (_settings.CheckUpdatesOnStartup && !string.IsNullOrWhiteSpace(_settings.UpdateUrl))
+            if (_settings.AllowBackgroundNetwork && _settings.CheckUpdatesOnStartup && !string.IsNullOrWhiteSpace(_settings.UpdateUrl))
                 _ = CheckUpdatesAsync(silent: true);
         }
     }

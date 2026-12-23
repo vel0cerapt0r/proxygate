@@ -43,8 +43,7 @@ public static class Updates
             var m = JsonSerializer.Deserialize<UpdateManifest>(json,
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             if (m == null || string.IsNullOrWhiteSpace(m.Version) || string.IsNullOrWhiteSpace(m.Url)) return null;
-            if (!Uri.TryCreate(m.Url, UriKind.Absolute, out var u) ||
-                (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)) return null;
+            if (!IsHttpsUrl(m.Url) || !IsSha256(m.Sha256)) return null;
             return m;
         }
         catch (JsonException)
@@ -55,6 +54,8 @@ public static class Updates
 
     public static async Task<UpdateManifest?> FetchManifestAsync(string url, CancellationToken ct = default)
     {
+        if (!IsHttpsUrl(url))
+            throw new ArgumentException("URL манифеста обновлений должен использовать HTTPS.", nameof(url));
         using var http = CreateHttp();
         using var resp = await http.GetAsync(url, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
@@ -69,10 +70,15 @@ public static class Updates
         return Convert.ToHexString(sha.ComputeHash(fs));
     }
 
-    /// Downloads url to destPath. When expectedSha256 is set, the file is checked and deleted on mismatch.
+    /// Downloads only over HTTPS and requires a complete SHA-256 digest before writing an update.
     public static async Task<string> DownloadFileAsync(string url, string destPath, string? expectedSha256 = null,
         CancellationToken ct = default, IProgress<double>? progress = null)
     {
+        if (!IsHttpsUrl(url))
+            throw new ArgumentException("URL обновления должен использовать HTTPS.", nameof(url));
+        if (!IsSha256(expectedSha256))
+            throw new ArgumentException("Для обновления требуется SHA-256 из 64 шестнадцатеричных символов.", nameof(expectedSha256));
+        expectedSha256 = expectedSha256!.Trim();
         using var http = CreateHttp();
         using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
@@ -90,17 +96,22 @@ public static class Updates
                 if (total > 0) progress?.Report((double)done / total);
             }
         }
-        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        string actual = Sha256OfFile(destPath);
+        if (!actual.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
         {
-            string actual = Sha256OfFile(destPath);
-            if (!actual.Equals(expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                try { File.Delete(destPath); } catch { /* ignore */ }
-                throw new InvalidDataException("Контрольная сумма загруженного файла не совпадает.");
-            }
+            try { File.Delete(destPath); } catch { /* ignore */ }
+            throw new InvalidDataException("Контрольная сумма загруженного файла не совпадает.");
         }
         return destPath;
     }
+
+    private static bool IsHttpsUrl(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+        uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrWhiteSpace(uri.Host);
+
+    private static bool IsSha256(string? value) =>
+        value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
     private static HttpClient CreateHttp()
     {
