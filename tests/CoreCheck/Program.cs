@@ -739,6 +739,15 @@ Check(ProxyFolders.Matches(ProxyFolders.Socks5, sortList[3]) && ProxyFolders.Mat
 Check(ProxyFolders.Ids.Length == 11 && ProxyFolders.Count(sortList, ProxyFolders.All) == sortList.Count && ProxyFolders.Count(sortList, ProxyFolders.Dead) == 2 && ProxyFolders.Title(ProxyFolders.Fast) == "Быстрые (<500 мс)" && ProxyFolders.Title("nope") == "Все прокси", "folders: ids, titles and counts");
 var cloneFav = sortList[4].Clone();
 Check(cloneFav.Favorite && cloneFav.Host == sortList[4].Host && cloneFav.Id != sortList[4].Id, "clone keeps favorite flag");
+Check(!ProxyDownloadPolicy.ShouldAutoCheckNew(scheduled: false, allowBackgroundNetwork: true, autoCheckNew: true, addedCount: 15),
+    "manual Find Proxies downloads never start proxy checks");
+Check(ProxyDownloadPolicy.ShouldAutoCheckNew(scheduled: true, allowBackgroundNetwork: true, autoCheckNew: true, addedCount: 15),
+    "scheduled downloads may check new proxies only when explicitly enabled");
+Check(!ProxyDownloadPolicy.ShouldAutoCheckNew(scheduled: true, allowBackgroundNetwork: false, autoCheckNew: true, addedCount: 15) &&
+      !ProxyDownloadPolicy.ShouldAutoCheckNew(scheduled: true, allowBackgroundNetwork: true, autoCheckNew: false, addedCount: 15) &&
+      !ProxyDownloadPolicy.ShouldAutoCheckNew(scheduled: true, allowBackgroundNetwork: true, autoCheckNew: true, addedCount: 0),
+    "automatic checks require all opt-ins and newly added proxies");
+
 var newSettings = new AppSettings();
 Check(newSettings.Threads == 4 && newSettings.CheckDelayMs == 100, $"defaults: threads={newSettings.Threads} delay={newSettings.CheckDelayMs}");
 Check(!newSettings.AllowBackgroundNetwork && !newSettings.DownloadOnStartup && !newSettings.AutoUpdateGeo && !newSettings.AutoCheckNew && !newSettings.CheckUpdatesOnStartup, "defaults: automatic network activity and mass checks are off");
