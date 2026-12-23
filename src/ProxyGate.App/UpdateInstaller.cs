@@ -1,47 +1,71 @@
 using System.Diagnostics;
-using System.Text;
 
 namespace ProxyGate.App;
 
-/// Replaces the running exe with a downloaded one after the app exits, then starts it again.
+/// Applies a downloaded update without scripts or PowerShell: the running exe is renamed,
+/// the new exe takes its place and starts again.
 internal static class UpdateInstaller
 {
-    public static bool Launch(string downloadedExe, string updateDir, out string error)
+    public static bool ApplyAndRestart(string downloadedExe, out string error)
     {
         error = "";
         try
         {
-            Directory.CreateDirectory(updateDir);
             string exe = Environment.ProcessPath
                          ?? throw new InvalidOperationException("Не удалось определить путь к программе.");
-            string ps1 = Path.Combine(updateDir, "apply-update.ps1");
-            string esc(string s) => s.Replace("'", "''");
+            string dir = Path.GetDirectoryName(exe) ?? ".";
+            if (!File.Exists(downloadedExe))
+                throw new FileNotFoundException("Файл обновления не найден.", downloadedExe);
 
-            string script =
-                "$ErrorActionPreference = 'SilentlyContinue'\r\n" +
-                "Start-Sleep -Seconds 2\r\n" +
-                "$src = '" + esc(downloadedExe) + "'\r\n" +
-                "$dst = '" + esc(exe) + "'\r\n" +
-                "for ($i = 0; $i -lt 40; $i++) {\r\n" +
-                "  try { Move-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 }\r\n" +
-                "}\r\n" +
-                "Start-Process -FilePath $dst\r\n" +
-                "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force\r\n";
+            string staged = Path.Combine(dir, "ProxyGate.update.exe");
+            File.Copy(downloadedExe, staged, overwrite: true);
 
-            File.WriteAllText(ps1, script, new UTF8Encoding(true));
-            var psi = new ProcessStartInfo("powershell.exe",
-                $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{ps1}\"")
+            string backup = exe + ".old";
+            try
             {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            Process.Start(psi);
+                if (File.Exists(backup)) File.Delete(backup);
+            }
+            catch
+            {
+                // the previous copy may still be in use
+            }
+
+            File.Move(exe, backup);
+            try
+            {
+                File.Move(staged, exe);
+            }
+            catch
+            {
+                // put the original file back
+                try { File.Move(backup, exe); } catch { /* ignore */ }
+                throw;
+            }
+
+            try { File.Delete(downloadedExe); } catch { /* not critical */ }
+            Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = dir });
             return true;
         }
         catch (Exception ex)
         {
             error = ex.Message;
             return false;
+        }
+    }
+
+    /// Removes the "<exe>.old" copy left after a previous update.
+    public static void CleanupOld()
+    {
+        try
+        {
+            string exe = Environment.ProcessPath ?? "";
+            if (exe.Length == 0) return;
+            string old = exe + ".old";
+            if (File.Exists(old)) File.Delete(old);
+        }
+        catch
+        {
+            // still locked by the system — remove it next time
         }
     }
 }
