@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Text;
 using System.Windows.Forms;
 using ProxyGate.Core;
 
@@ -16,6 +17,11 @@ public sealed class MainForm : Form
 {
     private const int HotkeyToggleId = 1;
     private const int HotkeyNextId = 2;
+    private const int MaxRowsShown = 3000;
+    private const string AppSubtitle = "поиск бесплатных прокси · проверка · переключение в один клик";
+
+    private static readonly int[] IntervalSeconds = { 10, 30, 60, 120, 300, 900 };
+    private static readonly string[] IntervalLabels = { "10 с", "30 с", "60 с", "2 мин", "5 мин", "15 мин" };
 
     private readonly ProfileStore _store;
     private List<ProxyProfile> _profiles;
@@ -25,20 +31,53 @@ public sealed class MainForm : Form
     private string _lastRealIp = "";
     private readonly GeoDb _geo = new();
     private readonly LocalProxyServer _localProxy = new();
+    private readonly DateTime _startedUtc = DateTime.UtcNow;
 
-    private MenuStrip _menu = null!;
-    private ToolStrip _tool = null!;
-    private ToolStripButton _btnStop = null!;
-    private SplitContainer _split = null!;
+    // header
+    private UiButton _btnNext = null!;
+    private UiButton _btnToggleProxy = null!;
+    private Label _lblDot = null!;
+    private Label _lblHeaderState = null!;
+    private Label _lblHeaderHint = null!;
+
+    // toolbar
+    private UiButton _btnCheckAll = null!;
+    private UiButton _btnCheckSel = null!;
+    private UiButton _btnStopBtn = null!;
+    private UiToggle _toggleAuto = null!;
+    private ComboBox _cmbInterval = null!;
+    private bool _syncingAuto;
+
+    // sidebar folders
+    private readonly Dictionary<string, UiButton> _folderButtons = new();
+    private string _folder = ProxyFolders.All;
+
+    // main area
+    private UiButton _btnFavorite = null!;
+    private UiToggle _toggleHideDead = null!;
+    private TextBox _search = null!;
     private ListView _list = null!;
-    private TextBox _details = null!;
+
+    // bottom tabs
+    private UiButton _tabLog = null!;
+    private UiButton _tabDetails = null!;
     private TextBox _log = null!;
-    private StatusStrip _status = null!;
-    private ToolStripStatusLabel _lblMode = null!;
-    private ToolStripStatusLabel _lblStats = null!;
-    private ToolStripStatusLabel _lblLocal = null!;
-    private ToolStripStatusLabel _lblActive = null!;
-    private ToolStripProgressBar _progress = null!;
+    private DetailsView _details = null!;
+
+    // status bar
+    private Label _lblStatus = null!;
+    private Label _lblLocal = null!;
+    private Label _lblCounts = null!;
+    private UiProgress _progress = null!;
+
+    // "Ещё" menu
+    private ContextMenuStrip _moreMenu = null!;
+    private ToolStripMenuItem _miKeepAlive = null!;
+    private ToolStripMenuItem _miAutoSwitch = null!;
+    private ToolStripMenuItem _miLocalProxy = null!;
+    private ToolStripMenuItem _miDelDeadOld = null!;
+
+    // tray
     private NotifyIcon _tray = null!;
     private ContextMenuStrip _trayMenu = null!;
     private ToolStripMenuItem _miTrayDirect = null!;
@@ -47,37 +86,27 @@ public sealed class MainForm : Form
     private ToolStripMenuItem _miTrayLocal = null!;
     private ToolStripMenuItem _miTrayQuickSep = null!;
     private ToolStripSeparator _miTrayQuickEnd = null!;
-    private ToolStripMenuItem _miTrayExit = null!;
-    private ToolStripMenuItem _miModeDirect = null!;
-    private ToolStripMenuItem _miKeepAlive = null!;
-    private ToolStripMenuItem _miAutoSwitch = null!;
-    private ToolStripMenuItem _miLocalProxy = null!;
-    private ToolStripMenuItem _miStop = null!;
-    private System.Windows.Forms.Timer _timer = null!;
 
+    // timers and state
+    private System.Windows.Forms.Timer _timer = null!;
+    private System.Windows.Forms.Timer _filterTimer = null!;
+    private System.Windows.Forms.Timer _resortTimer = null!;
     private CancellationTokenSource? _scanCts;
     private bool _keepBusy;
     private bool _autoBusy;
-    private int _keepTick;
-    private int _autoTick;
     private bool _exiting;
     private bool _firstShown;
     private bool _downloading;
     private bool _updating;
     private bool _geoBusy;
+    private bool _refreshing;
+    private int _keepTick;
+    private int _autoTick;
     private int _schedTick;
-    private TextBox _search = null!;
-    private ComboBox _filterKind = null!;
-    private ComboBox _filterState = null!;
-    private ComboBox _filterCountry = null!;
-    private System.Windows.Forms.Timer _filterTimer = null!;
-    private readonly List<string> _countryCodes = new() { "" };
-    private readonly Dictionary<string, ListViewItem> _rows = new();
-    private bool _filterUpdating;
-    private int _sortColumn = -1;
+    private string _sortColumn = ProxySort.DefaultColumn;
     private bool _sortAsc = true;
-    private readonly DateTime _startedUtc = DateTime.UtcNow;
-    private ToolStripMenuItem _miDelDeadOld = null!;
+    private readonly Dictionary<string, ListViewItem> _rows = new();
+    private int _scanTotal;
 
     public MainForm()
     {
@@ -86,10 +115,12 @@ public sealed class MainForm : Form
         _settings = _store.LoadSettings();
 
         Text = "ProxyGate — менеджер и переключатель прокси";
-        Font = new Font("Segoe UI", 9f);
+        Font = Theme.Ui(10f);
+        BackColor = Theme.Bg;
+        ForeColor = Theme.Fg;
         StartPosition = FormStartPosition.CenterScreen;
-        Size = new Size(1120, 720);
-        MinimumSize = new Size(920, 560);
+        Size = new Size(1340, 840);
+        MinimumSize = new Size(1100, 700);
         Icon = LoadAppIcon();
 
         BuildUi();
@@ -125,85 +156,347 @@ public sealed class MainForm : Form
 
     private void BuildUi()
     {
-        _menu = new MenuStrip();
-
-        var file = new ToolStripMenuItem("Файл");
-        file.DropDownItems.Add("Импорт из файла…", null, (_, _) => ImportFromFile());
-        file.DropDownItems.Add("Импорт из буфера обмена", null, (_, _) => ImportFromClipboard());
-        file.DropDownItems.Add("Экспорт списка в файл…", null, (_, _) => ExportToFile());
-        file.DropDownItems.Add(new ToolStripSeparator());
-        file.DropDownItems.Add("Выход", null, (_, _) => ExitApp());
-
-        var edit = new ToolStripMenuItem("Правка");
-        edit.DropDownItems.Add("Добавить прокси…", null, (_, _) => AddProfile());
-        edit.DropDownItems.Add("Изменить…", null, (_, _) => EditSelected());
-        edit.DropDownItems.Add("Дублировать", null, (_, _) => DuplicateSelected());
-        edit.DropDownItems.Add("Удалить", null, (_, _) => DeleteSelected());
-        edit.DropDownItems.Add(new ToolStripSeparator());
-        edit.DropDownItems.Add("Удалить мёртвые", null, (_, _) => CleanupProfiles("dead"));
-        edit.DropDownItems.Add("Удалить непроверенные", null, (_, _) => CleanupProfiles("unchecked"));
-        _miDelDeadOld = new ToolStripMenuItem($"Удалить мёртвые старше {Math.Max(1, _settings.DeadRetentionDays)} дн.", null, (_, _) => CleanupProfiles("old-dead"));
-        edit.DropDownItems.Add(_miDelDeadOld);
-        edit.DropDownItems.Add(new ToolStripSeparator());
-        edit.DropDownItems.Add("Выделить все", null, (_, _) =>
+        _filterTimer = new System.Windows.Forms.Timer { Interval = 250 };
+        _filterTimer.Tick += (_, _) =>
         {
-            foreach (ListViewItem it in _list.Items) it.Selected = true;
-        });
+            _filterTimer.Stop();
+            RefreshList();
+        };
+        _resortTimer = new System.Windows.Forms.Timer { Interval = 1500 };
+        _resortTimer.Tick += (_, _) => ResortTick();
 
-        var proxy = new ToolStripMenuItem("Прокси");
-        proxy.DropDownItems.Add("Подключиться к выбранному", null, (_, _) => ConnectSelected());
-        proxy.DropDownItems.Add("Проверить соединение (IP, DNS, утечки)…", null, (_, _) => OpenConnectionCheck());
-        proxy.DropDownItems.Add(new ToolStripSeparator());
-        _miModeDirect = new ToolStripMenuItem("Прямое соединение (без прокси)");
-        _miModeDirect.Click += (_, _) => ApplyDirect();
-        _miKeepAlive = new ToolStripMenuItem("Режим Keep-Alive");
-        _miKeepAlive.Click += (_, _) => StartMode(SwitchMode.KeepAlive);
-        _miAutoSwitch = new ToolStripMenuItem("Режим авто-переключения");
-        _miAutoSwitch.Click += (_, _) => StartMode(SwitchMode.AutoSwitch);
-        _miLocalProxy = new ToolStripMenuItem("Локальный прокси-сервер (127.0.0.1)");
-        _miLocalProxy.Click += (_, _) => ToggleLocalProxy();
-        proxy.DropDownItems.Add(_miModeDirect);
-        proxy.DropDownItems.Add(_miKeepAlive);
-        proxy.DropDownItems.Add(_miAutoSwitch);
-        proxy.DropDownItems.Add(new ToolStripSeparator());
-        proxy.DropDownItems.Add(_miLocalProxy);
-        proxy.DropDownItems.Add(new ToolStripSeparator());
-        proxy.DropDownItems.Add("Скачать списки прокси", null, (_, _) => _ = DownloadSourcesAsync());
-        proxy.DropDownItems.Add("Источники списков…", null, (_, _) => OpenSources());
-        proxy.DropDownItems.Add(new ToolStripSeparator());
-        proxy.DropDownItems.Add("Проверить выбранные", null, (_, _) => ScanSelected());
-        proxy.DropDownItems.Add("Проверить все", null, (_, _) => ScanAll());
-        proxy.DropDownItems.Add("Проверить отфильтрованные", null, (_, _) => ScanFiltered());
-        _miStop = new ToolStripMenuItem("Остановить проверку", null, (_, _) => _scanCts?.Cancel());
-        _miStop.Enabled = false;
-        proxy.DropDownItems.Add(_miStop);
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 5,
+            BackColor = Theme.Bg,
+            Margin = new Padding(0),
+            Padding = new Padding(0),
+        };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72f));   // header
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52f));   // toolbar
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));   // body
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 200f));  // bottom tabs
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));   // status bar
+        root.Controls.Add(BuildHeader(), 0, 0);
+        root.Controls.Add(BuildToolbar(), 0, 1);
+        root.Controls.Add(BuildBody(), 0, 2);
+        root.Controls.Add(BuildBottom(), 0, 3);
+        root.Controls.Add(BuildStatusBar(), 0, 4);
+        Controls.Add(root);
+        BuildMoreMenu();
+        RefreshList();
+    }
 
-        var view = new ToolStripMenuItem("Вид");
-        view.DropDownItems.Add("Настройки…", null, (_, _) => OpenSettings());
-        view.DropDownItems.Add("Обновить базу стран (IP2Country)", null, (_, _) => _ = InitGeoAsync(force: true));
-        view.DropDownItems.Add("Проверить обновления…", null, (_, _) => _ = CheckUpdatesAsync(silent: false));
-        view.DropDownItems.Add("Очистить журнал", null, (_, _) => _log.Clear());
+    private Control BuildHeader()
+    {
+        var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
+        var title = new Label
+        {
+            Text = "ProxyGate",
+            Font = Theme.Ui(18f, FontStyle.Bold),
+            ForeColor = Theme.Fg,
+            BackColor = Theme.Bg,
+            AutoSize = true,
+            Location = new Point(18, 8),
+        };
+        var subtitle = new Label
+        {
+            Text = AppSubtitle,
+            Font = Theme.Ui(9.5f),
+            ForeColor = Theme.Dim,
+            BackColor = Theme.Bg,
+            AutoSize = true,
+            Location = new Point(21, 46),
+        };
 
-        _menu.Items.AddRange(new ToolStripItem[] { file, edit, proxy, view });
+        var right = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Theme.Bg,
+            Padding = new Padding(0, 18, 12, 0),
+        };
+        _btnNext = Btn("Следующий прокси", UiKind.Normal, 150, () => SwitchToNext(_mode == SwitchMode.Direct ? SwitchMode.Manual : _mode));
+        _btnNext.Margin = new Padding(8, 0, 0, 0);
+        _btnToggleProxy = Btn("Включить прокси", UiKind.Green, 170, ToggleProxy);
+        _btnToggleProxy.Margin = new Padding(8, 0, 0, 0);
+        _lblDot = new Label
+        {
+            Text = "●",
+            Font = Theme.Ui(18f),
+            ForeColor = Theme.Grey,
+            BackColor = Theme.Bg,
+            AutoSize = true,
+            Margin = new Padding(16, 3, 0, 0),
+        };
+        _lblHeaderState = new Label
+        {
+            Text = "Прокси выключен",
+            Font = Theme.Ui(10f, FontStyle.Bold),
+            ForeColor = Theme.Fg,
+            BackColor = Theme.Bg,
+            AutoSize = true,
+            Margin = new Padding(2, 6, 0, 0),
+        };
+        _lblHeaderHint = new Label
+        {
+            Text = "трафик идёт напрямую",
+            Font = Theme.Ui(9f),
+            ForeColor = Theme.Dim,
+            BackColor = Theme.Bg,
+            AutoSize = true,
+            Margin = new Padding(10, 7, 0, 0),
+        };
+        right.Controls.Add(_btnNext);
+        right.Controls.Add(_btnToggleProxy);
+        right.Controls.Add(_lblDot);
+        right.Controls.Add(_lblHeaderState);
+        right.Controls.Add(_lblHeaderHint);
 
-        _tool = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, RenderMode = ToolStripRenderMode.System };
-        _tool.Items.Add(MakeButton("Добавить", () => AddProfile()));
-        _tool.Items.Add(MakeButton("Изменить", () => EditSelected()));
-        _tool.Items.Add(MakeButton("Удалить", () => DeleteSelected()));
-        _tool.Items.Add(new ToolStripSeparator());
-        _tool.Items.Add(MakeButton("Импорт", () => ImportFromFile()));
-        _tool.Items.Add(MakeButton("Экспорт", () => ExportToFile()));
-        _tool.Items.Add(MakeButton("Скачать", () => _ = DownloadSourcesAsync()));
-        _tool.Items.Add(new ToolStripSeparator());
-        _tool.Items.Add(MakeButton("Подключить", () => ConnectSelected()));
-        _tool.Items.Add(MakeButton("Без прокси", () => ApplyDirect()));
-        _tool.Items.Add(MakeButton("Соединение", () => OpenConnectionCheck()));
-        _tool.Items.Add(new ToolStripSeparator());
-        _tool.Items.Add(MakeButton("Проверить", () => ScanSelected()));
-        _btnStop = MakeButton("Стоп", () => _scanCts?.Cancel());
-        _btnStop.Enabled = false;
-        _tool.Items.Add(_btnStop);
+        p.Controls.Add(title);
+        p.Controls.Add(subtitle);
+        p.Controls.Add(right);
+        return p;
+    }
 
+    private Control BuildToolbar()
+    {
+        var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 4, 12, 4) };
+
+        var left = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Theme.Bg,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoSize = false,
+        };
+        left.Controls.Add(Btn("Найти прокси", UiKind.Primary, 150, () => _ = DownloadSourcesAsync()));
+        _btnCheckAll = Btn("Проверить все", UiKind.Normal, 122, ScanAll);
+        _btnCheckSel = Btn("Проверить выбранные", UiKind.Normal, 162, ScanSelected);
+        _btnStopBtn = Btn("Стоп", UiKind.Red, 82, () => _scanCts?.Cancel());
+        _btnStopBtn.Enabled = false;
+        _toggleAuto = new UiToggle
+        {
+            Text = "Автопереключение",
+            Width = 172,
+            Height = 32,
+            Margin = new Padding(10, 3, 0, 0),
+        };
+        _toggleAuto.CheckedChanged += (_, _) => OnAutoToggle();
+        _cmbInterval = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.Panel2,
+            ForeColor = Theme.Fg,
+            Width = 84,
+            Margin = new Padding(0, 4, 0, 0),
+        };
+        _cmbInterval.Items.AddRange(IntervalLabels.Cast<object>().ToArray());
+        _cmbInterval.SelectedIndex = 2;
+        _cmbInterval.SelectedIndexChanged += (_, _) => OnIntervalChanged();
+        left.Controls.Add(_btnCheckAll);
+        left.Controls.Add(_btnCheckSel);
+        left.Controls.Add(_btnStopBtn);
+        left.Controls.Add(_toggleAuto);
+        left.Controls.Add(_cmbInterval);
+
+        var right = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Theme.Bg,
+        };
+        var btnSettings = Btn("Настройки", UiKind.Ghost, 102, OpenSettings);
+        var btnMore = Btn("Ещё", UiKind.Ghost, 84, ShowMoreMenu);
+        right.Controls.Add(btnSettings);
+        right.Controls.Add(btnMore);
+
+        p.Controls.Add(left);
+        p.Controls.Add(right);
+        return p;
+    }
+
+    private Control BuildBody()
+    {
+        var body = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Theme.Bg,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0),
+            Padding = new Padding(14, 0, 14, 8),
+        };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 234f));
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        body.Controls.Add(BuildSidebar(), 0, 0);
+        body.Controls.Add(BuildMainArea(), 1, 0);
+        return body;
+    }
+
+    private Control BuildSidebar()
+    {
+        var card = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Theme.Panel,
+            Margin = new Padding(0, 0, 10, 0),
+            AutoScroll = true,
+        };
+        var caption = new Label
+        {
+            Text = "ПАПКИ",
+            Font = Theme.Ui(8.5f, FontStyle.Bold),
+            ForeColor = Theme.Dim,
+            BackColor = Theme.Panel,
+            AutoSize = true,
+            Location = new Point(16, 14),
+        };
+        card.Controls.Add(caption);
+
+        int y = 42;
+        foreach (var fid in ProxyFolders.Ids)
+        {
+            var b = new UiButton
+            {
+                Kind = UiKind.Ghost,
+                Text = ProxyFolders.Title(fid),
+                TextAlignment = ContentAlignment.MiddleLeft,
+                CornerRadius = 6,
+                Font = Theme.Ui(9.5f),
+                Height = 28,
+                Width = 210,
+                Location = new Point(12, y),
+                Margin = new Padding(0),
+            };
+            var captured = fid;
+            b.Click += (_, _) => SetFolder(captured);
+            _folderButtons[fid] = b;
+            card.Controls.Add(b);
+            y += 31;
+        }
+
+        var legend = new Label
+        {
+            Text = "Легенда: ● работает   ○ мёртв\r\n… проверка   ★ избранное",
+            Font = Theme.Ui(8.5f),
+            ForeColor = Theme.Dim,
+            BackColor = Theme.Panel,
+            AutoSize = true,
+            Location = new Point(16, y + 10),
+        };
+        var note = new Label
+        {
+            Text = "IP пользователя не запрашивается автоматически",
+            Font = Theme.Ui(8.5f),
+            ForeColor = Theme.Dim,
+            BackColor = Theme.Panel,
+            AutoSize = true,
+            Location = new Point(16, y + 52),
+        };
+        card.Controls.Add(legend);
+        card.Controls.Add(note);
+        card.AutoScrollMinSize = new Size(232, y + 92);
+        return card;
+    }
+
+    private Control BuildMainArea()
+    {
+        var main = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Theme.Bg,
+            ColumnCount = 1,
+            RowCount = 3,
+            Margin = new Padding(0),
+            Padding = new Padding(0),
+        };
+        main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 42f));
+        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 42f));
+        main.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        main.Controls.Add(BuildActionsRow(), 0, 0);
+        main.Controls.Add(BuildSearchRow(), 0, 1);
+        main.Controls.Add(BuildTable(), 0, 2);
+        return main;
+    }
+
+    private Control BuildActionsRow()
+    {
+        var row = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
+
+        var left = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Theme.Bg,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoSize = false,
+        };
+        left.Controls.Add(Btn("+ Добавить", UiKind.Normal, 96, AddProfile));
+        left.Controls.Add(Btn("Импорт", UiKind.Normal, 80, ImportFromFile));
+        left.Controls.Add(Btn("Экспорт", UiKind.Normal, 80, ExportToFile));
+        _btnFavorite = Btn("В избранное ★", UiKind.Normal, 118, ToggleFavoriteSelected);
+        left.Controls.Add(_btnFavorite);
+        left.Controls.Add(Btn("Удалить", UiKind.Normal, 80, DeleteSelected));
+        left.Controls.Add(Btn("Очистить мёртвые", UiKind.Ghost, 140, () => CleanupProfiles("dead")));
+
+        var right = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Theme.Bg,
+        };
+        _toggleHideDead = new UiToggle
+        {
+            Text = "скрывать мёртвые",
+            Width = 156,
+            Height = 32,
+            Margin = new Padding(0, 3, 0, 0),
+        };
+        _toggleHideDead.CheckedChanged += (_, _) => RefreshList();
+        right.Controls.Add(_toggleHideDead);
+
+        row.Controls.Add(left);
+        row.Controls.Add(right);
+        return row;
+    }
+
+    private Control BuildSearchRow()
+    {
+        var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(0, 2, 0, 6) };
+        _search = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Theme.Panel,
+            ForeColor = Theme.Fg,
+            Font = Theme.Ui(10.5f),
+            PlaceholderText = "Поиск: IP, страна, тип, группа, источник…",
+        };
+        _search.TextChanged += (_, _) =>
+        {
+            _filterTimer.Stop();
+            _filterTimer.Start();
+        };
+        p.Controls.Add(_search);
+        return p;
+    }
+
+    private Control BuildTable()
+    {
         _list = new ListView
         {
             Dock = DockStyle.Fill,
@@ -211,153 +504,276 @@ public sealed class MainForm : Form
             FullRowSelect = true,
             HideSelection = false,
             MultiSelect = true,
-            GridLines = true,
+            OwnerDraw = true,
             BorderStyle = BorderStyle.None,
+            BackColor = Theme.Panel,
+            ForeColor = Theme.Fg,
+            Font = Theme.Ui(9.5f),
+            HeaderStyle = ColumnHeaderStyle.Clickable,
+            UseCompatibleStateImageBehavior = false,
         };
-        _list.Columns.Add("Имя", 135);
-        _list.Columns.Add("Тип", 62);
-        _list.Columns.Add("Узел", 118);
-        _list.Columns.Add("Порт", 48);
-        _list.Columns.Add("Страна", 105);
-        _list.Columns.Add("Состояние", 92);
-        _list.Columns.Add("Задержка", 66);
-        _list.Columns.Add("IP выхода", 105);
-        _list.Columns.Add("Группа", 80);
-        _list.SelectedIndexChanged += (_, _) => UpdateDetails();
-        _list.DoubleClick += (_, _) => EditSelected();
-        _list.ColumnClick += ListColumnClick;
-        _list.ContextMenuStrip = BuildListMenu();
-
-        _details = new TextBox
+        _list.Columns.Add("Статус", 108, HorizontalAlignment.Left);
+        _list.Columns.Add("Адрес", 180, HorizontalAlignment.Left);
+        _list.Columns.Add("Тип", 72, HorizontalAlignment.Center);
+        _list.Columns.Add("Страна", 140, HorizontalAlignment.Left);
+        _list.Columns.Add("Анонимность", 130, HorizontalAlignment.Left);
+        _list.Columns.Add("Задержка", 90, HorizontalAlignment.Right);
+        _list.Columns.Add("IP выхода", 120, HorizontalAlignment.Left);
+        _list.Columns.Add("Группа", 90, HorizontalAlignment.Left);
+        _list.Columns.Add("Источник", 160, HorizontalAlignment.Left);
+        _list.Columns.Add("Проверен", 90, HorizontalAlignment.Center);
+        _list.DrawColumnHeader += ListDrawColumnHeader;
+        _list.DrawItem += ListDrawItem;
+        _list.DrawSubItem += ListDrawSubItem;
+        _list.ColumnClick += (_, e) => OnColumnClick(e.Column);
+        _list.SelectedIndexChanged += (_, _) =>
         {
-            Dock = DockStyle.Fill,
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Window,
+            if (!_refreshing) UpdateDetails();
         };
+        _list.DoubleClick += (_, _) => EditSelected();
+        _list.ContextMenuStrip = BuildListMenu();
+        return _list;
+    }
+
+    private Control BuildBottom()
+    {
+        var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 0, 14, 0) };
+
+        var tabs = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 38,
+            BackColor = Theme.Bg,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+        };
+        _tabLog = new UiButton
+        {
+            Text = "Журнал",
+            Kind = UiKind.Ghost,
+            Width = 150,
+            Height = 32,
+            CornerRadius = 8,
+            Selected = true,
+        };
+        _tabLog.Click += (_, _) => ShowTab(true);
+        _tabDetails = new UiButton
+        {
+            Text = "Подробно о прокси",
+            Kind = UiKind.Ghost,
+            Width = 190,
+            Height = 32,
+            CornerRadius = 8,
+        };
+        _tabDetails.Click += (_, _) => ShowTab(false);
+        tabs.Controls.Add(_tabLog);
+        tabs.Controls.Add(_tabDetails);
+
+        var content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Panel, Padding = new Padding(10, 6, 6, 6) };
+        _details = new DetailsView { Dock = DockStyle.Fill, Visible = false };
         _log = new TextBox
         {
             Dock = DockStyle.Fill,
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Window,
-            Font = new Font("Consolas", 9f),
+            BorderStyle = BorderStyle.None,
+            BackColor = Theme.Panel,
+            ForeColor = Theme.FgSoft,
+            Font = Theme.Mono(9.5f),
         };
+        content.Controls.Add(_details);
+        content.Controls.Add(_log);
 
-        var right = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 2,
-            Padding = new Padding(6),
-        };
-        right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        right.RowStyles.Add(new RowStyle(SizeType.Absolute, 185f));
-        right.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-        right.Controls.Add(_details, 0, 0);
-        right.Controls.Add(_log, 0, 1);
-
-        _split = new SplitContainer
-        {
-            // Set a large enough size first: min sizes are validated against the current width.
-            Size = new Size(1120, 640),
-            Dock = DockStyle.Fill,
-            Orientation = Orientation.Vertical,
-            Panel1MinSize = 300,
-            Panel2MinSize = 240,
-            SplitterWidth = 6,
-        };
-        _split.SplitterDistance = 760;
-        var filterBar = BuildFilterBar();
-        _split.Panel1.Controls.Add(_list);
-        _split.Panel1.Controls.Add(filterBar);
-        _split.Panel2.Controls.Add(right);
-
-        _status = new StatusStrip();
-        _lblMode = new ToolStripStatusLabel { Text = "Режим: прямое соединение", Spring = true, TextAlign = ContentAlignment.MiddleLeft };
-        _lblStats = new ToolStripStatusLabel { Text = "Всего: 0 | рабочих: 0" };
-        _lblLocal = new ToolStripStatusLabel { Text = "Лок. прокси: выкл" };
-        _progress = new ToolStripProgressBar { Visible = false, Width = 140 };
-        _lblActive = new ToolStripStatusLabel { Text = "Активный прокси: нет" };
-        _status.Items.AddRange(new ToolStripItem[] { _lblMode, _lblStats, _lblLocal, _progress, _lblActive });
-
-        Controls.Add(_split);
-        Controls.Add(_status);
-        Controls.Add(_tool);
-        Controls.Add(_menu);
-        MainMenuStrip = _menu;
-
-        RefreshList();
+        p.Controls.Add(content);
+        p.Controls.Add(tabs);
+        return p;
     }
 
-    private static ToolStripButton MakeButton(string text, Action onClick)
+    private Control BuildStatusBar()
     {
-        var b = new ToolStripButton(text)
+        var bar = new TableLayoutPanel
         {
-            DisplayStyle = ToolStripItemDisplayStyle.Text,
+            Dock = DockStyle.Fill,
+            BackColor = Theme.Panel,
+            ColumnCount = 4,
+            RowCount = 1,
+            Padding = new Padding(14, 0, 14, 0),
+            Margin = new Padding(0),
+        };
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190f));
+        bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+        _lblStatus = new Label
+        {
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = Theme.Dim,
+            BackColor = Theme.Panel,
+            Font = Theme.Ui(9f),
+            AutoEllipsis = true,
+            Text = "Режим: прямое соединение",
+            Margin = new Padding(0),
+        };
+        _lblLocal = new Label
+        {
             AutoSize = true,
-            Margin = new Padding(2, 1, 2, 1),
+            Anchor = AnchorStyles.Left,
+            ForeColor = Theme.Dim,
+            BackColor = Theme.Panel,
+            Font = Theme.Ui(9f),
+            Text = "Лок. прокси: выкл",
+            Margin = new Padding(0, 0, 18, 0),
+        };
+        _lblCounts = new Label
+        {
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            ForeColor = Theme.Dim,
+            BackColor = Theme.Panel,
+            Font = Theme.Ui(9f),
+            Text = "Всего: 0",
+            Margin = new Padding(0, 0, 10, 0),
+        };
+        _progress = new UiProgress
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(8, 10, 0, 10),
+            Visible = false,
+        };
+        bar.Controls.Add(_lblStatus, 0, 0);
+        bar.Controls.Add(_lblLocal, 1, 0);
+        bar.Controls.Add(_lblCounts, 2, 0);
+        bar.Controls.Add(_progress, 3, 0);
+        return bar;
+    }
+
+    private static UiButton Btn(string text, UiKind kind, int width, Action onClick)
+    {
+        var b = new UiButton
+        {
+            Text = text,
+            Kind = kind,
+            Width = width,
+            Height = 32,
+            Margin = new Padding(0, 2, 6, 2),
         };
         b.Click += (_, _) => onClick();
         return b;
     }
 
+    private static ToolStripMenuItem MenuItem(string text, Action? onClick = null, bool checkable = false)
+    {
+        var it = new ToolStripMenuItem(text) { ForeColor = Theme.Fg };
+        if (checkable) it.CheckOnClick = false;
+        if (onClick != null) it.Click += (_, _) => onClick();
+        return it;
+    }
+
+    private void BuildMoreMenu()
+    {
+        _moreMenu = Theme.CreateMenu();
+        var sources = MenuItem("Источники списков…", OpenSources);
+        var connCheck = MenuItem("Проверить соединение (IP, DNS, утечки)…", OpenConnectionCheck);
+        _miKeepAlive = MenuItem("Режим Keep-Alive", () => StartMode(SwitchMode.KeepAlive), true);
+        _miAutoSwitch = MenuItem("Режим авто-переключения", () => StartMode(SwitchMode.AutoSwitch), true);
+        _miLocalProxy = MenuItem("Локальный прокси-сервер (127.0.0.1)", ToggleLocalProxy, true);
+        var delUnchecked = MenuItem("Удалить непроверенные", () => CleanupProfiles("unchecked"));
+        _miDelDeadOld = MenuItem($"Удалить мёртвые старше {Math.Max(1, _settings.DeadRetentionDays)} дн.", () => CleanupProfiles("old-dead"));
+        var importClip = MenuItem("Импорт из буфера обмена", ImportFromClipboard);
+        var geo = MenuItem("Обновить базу стран (IP2Country)", () => _ = InitGeoAsync(force: true));
+        var updates = MenuItem("Проверить обновления…", () => _ = CheckUpdatesAsync(silent: false));
+        var clearLog = MenuItem("Очистить журнал", () => _log.Clear());
+        var exit = MenuItem("Выход", ExitApp);
+        _moreMenu.Items.AddRange(new ToolStripItem[]
+        {
+            sources, connCheck, new ToolStripSeparator(),
+            _miKeepAlive, _miAutoSwitch, _miLocalProxy, new ToolStripSeparator(),
+            delUnchecked, _miDelDeadOld, new ToolStripSeparator(),
+            importClip, geo, updates, clearLog, new ToolStripSeparator(), exit,
+        });
+    }
+
+    private void ShowMoreMenu()
+    {
+        if (_moreMenu == null) BuildMoreMenu();
+        var menu = _moreMenu;
+        menu?.Show(Cursor.Position);
+    }
+
+    private void BuildMoreMenuOnce()
+    {
+        if (_moreMenu == null) BuildMoreMenu();
+    }
+
     private ContextMenuStrip BuildListMenu()
     {
-        var cm = new ContextMenuStrip();
-        cm.Items.Add("Подключиться к выбранному", null, (_, _) => ConnectSelected());
-        cm.Items.Add("Проверить выбранные", null, (_, _) => ScanSelected());
+        var cm = Theme.CreateMenu();
+        cm.Items.Add(MenuItem("Применить (сделать активным)", ConnectSelected));
+        cm.Items.Add(MenuItem("Проверить выбранные", ScanSelected));
+        cm.Items.Add(MenuItem("В избранное / из избранного", ToggleFavoriteSelected));
+        cm.Items.Add(MenuItem("Копировать адрес", CopySelectedAddress));
+        cm.Items.Add(MenuItem("Копировать URL прокси", CopySelectedUrl));
         cm.Items.Add(new ToolStripSeparator());
-        cm.Items.Add("Изменить…", null, (_, _) => EditSelected());
-        cm.Items.Add("Дублировать", null, (_, _) => DuplicateSelected());
-        cm.Items.Add("Удалить", null, (_, _) => DeleteSelected());
-        cm.Items.Add(new ToolStripSeparator());
-        cm.Items.Add("Копировать адрес", null, (_, _) =>
-        {
-            var sel = SelectedProfiles();
-            if (sel.Count == 0) return;
-            try
-            {
-                Clipboard.SetText(string.Join("\r\n", sel.Select(p => $"{Kinds.WireName(p.Kind)}={p.Address}")));
-                AppendLog($"Скопировано адресов: {sel.Count}.");
-            }
-            catch (Exception ex)
-            {
-                AppendLog("Буфер обмена недоступен: " + ex.Message);
-            }
-        });
+        cm.Items.Add(MenuItem("Изменить…", EditSelected));
+        cm.Items.Add(MenuItem("Дублировать", DuplicateSelected));
+        cm.Items.Add(MenuItem("Удалить из списка", DeleteSelected));
         return cm;
+    }
+
+    private void CopySelectedAddress()
+    {
+        var sel = SelectedProfiles();
+        if (sel.Count == 0) return;
+        CopyText(string.Join("\r\n", sel.Select(p => $"{Kinds.WireName(p.Kind)}={p.Address}")), $"Скопировано адресов: {sel.Count}.");
+    }
+
+    private void CopySelectedUrl()
+    {
+        var sel = SelectedProfiles();
+        if (sel.Count == 0) return;
+        string scheme = sel[0].Kind switch
+        {
+            ProxyKind.Socks4 => "socks4",
+            ProxyKind.Socks5 => "socks5",
+            ProxyKind.Https => "https",
+            _ => "http",
+        };
+        CopyText(string.Join("\r\n", sel.Select(p => $"{scheme}://{p.Address}")), $"Скопировано ссылок: {sel.Count}.");
+    }
+
+    private void CopyText(string text, string logMessage)
+    {
+        try
+        {
+            Clipboard.SetText(text);
+            AppendLog(logMessage);
+        }
+        catch (Exception ex)
+        {
+            AppendLog("Буфер обмена недоступен: " + ex.Message);
+        }
     }
 
     private void BuildTray()
     {
-        _trayMenu = new ContextMenuStrip();
-        var open = new ToolStripMenuItem("Открыть ProxyGate");
-        open.Font = new Font(open.Font, FontStyle.Bold);
+        _trayMenu = Theme.CreateMenu();
+        var open = new ToolStripMenuItem("Открыть ProxyGate") { Font = Theme.Ui(9f, FontStyle.Bold), ForeColor = Theme.Fg };
         open.Click += (_, _) => ShowMain();
-        var next = new ToolStripMenuItem("Следующий рабочий прокси");
+        var next = MenuItem("Следующий рабочий прокси", () => SwitchToNext(SwitchMode.Manual));
         next.ShortcutKeyDisplayString = "Ctrl+Alt+N";
-        next.Click += (_, _) => SwitchToNext(SwitchMode.Manual);
-        var checkConn = new ToolStripMenuItem("Проверить соединение (IP, DNS, утечки)…");
-        checkConn.Click += (_, _) => OpenConnectionCheck();
-        _miTrayDirect = new ToolStripMenuItem("Прямое соединение (без прокси)");
-        _miTrayDirect.Click += (_, _) => ApplyDirect();
-        _miTrayKeep = new ToolStripMenuItem("Режим Keep-Alive");
-        _miTrayKeep.Click += (_, _) => StartMode(SwitchMode.KeepAlive);
-        _miTrayAuto = new ToolStripMenuItem("Режим авто-переключения");
-        _miTrayAuto.Click += (_, _) => StartMode(SwitchMode.AutoSwitch);
-        _miTrayLocal = new ToolStripMenuItem("Локальный прокси-сервер (127.0.0.1)");
-        _miTrayLocal.Click += (_, _) => ToggleLocalProxy();
-        var download = new ToolStripMenuItem("Скачать списки прокси");
-        download.Click += (_, _) => _ = DownloadSourcesAsync();
-        _miTrayQuickSep = new ToolStripMenuItem("Рабочие прокси:") { Enabled = false };
+        var checkConn = MenuItem("Проверить соединение (IP, DNS, утечки)…", OpenConnectionCheck);
+        _miTrayDirect = MenuItem("Прямое соединение (без прокси)", () => ApplyDirect(), true);
+        _miTrayKeep = MenuItem("Режим Keep-Alive", () => StartMode(SwitchMode.KeepAlive), true);
+        _miTrayAuto = MenuItem("Режим авто-переключения", () => StartMode(SwitchMode.AutoSwitch), true);
+        _miTrayLocal = MenuItem("Локальный прокси-сервер (127.0.0.1)", ToggleLocalProxy, true);
+        var download = MenuItem("Найти прокси (скачать списки)", () => _ = DownloadSourcesAsync());
+        _miTrayQuickSep = new ToolStripMenuItem("Рабочие прокси:") { Enabled = false, ForeColor = Theme.Dim };
         _miTrayQuickEnd = new ToolStripSeparator();
-        _miTrayExit = new ToolStripMenuItem("Выход");
-        _miTrayExit.Click += (_, _) => ExitApp();
+        var exit = MenuItem("Выход", ExitApp);
 
         _trayMenu.Items.AddRange(new ToolStripItem[]
         {
@@ -365,7 +781,7 @@ public sealed class MainForm : Form
             _miTrayDirect, _miTrayKeep, _miTrayAuto, _miTrayLocal,
             new ToolStripSeparator(), download,
             new ToolStripSeparator(), _miTrayQuickSep, _miTrayQuickEnd,
-            _miTrayExit,
+            exit,
         });
         _trayMenu.Opening += (_, _) => RebuildTrayQuickList();
 
@@ -395,7 +811,7 @@ public sealed class MainForm : Form
         int pos = sepIdx + 1;
         if (working.Count == 0)
         {
-            _trayMenu.Items.Insert(pos, new ToolStripMenuItem("(нет проверенных рабочих прокси)") { Enabled = false });
+            _trayMenu.Items.Insert(pos, new ToolStripMenuItem("(нет проверенных рабочих прокси)") { Enabled = false, ForeColor = Theme.Dim });
             return;
         }
         foreach (var p in working)
@@ -405,6 +821,7 @@ public sealed class MainForm : Form
             var it = new ToolStripMenuItem($"{p.Name}{country}  {p.LatencyMs} мс")
             {
                 Checked = p.Id == _activeId,
+                ForeColor = Theme.Fg,
             };
             it.Click += (_, _) => ConnectTo(captured, SwitchMode.Manual);
             _trayMenu.Items.Insert(pos++, it);
@@ -487,264 +904,386 @@ public sealed class MainForm : Form
         Close();
     }
 
-    // -------------------------------------------------------------- list
+    // -------------------------------------------------------------- folders, filters, table
 
-    private Panel BuildFilterBar()
+    private void SetFolder(string folder)
     {
-        var bar = new Panel { Dock = DockStyle.Top, Height = 62, Padding = new Padding(4, 4, 4, 2) };
-        var lblSearch = new Label { Text = "Поиск:", Location = new Point(4, 10), AutoSize = true };
-        _search = new TextBox { Location = new Point(50, 6), Width = 200 };
-        _search.TextChanged += (_, _) =>
-        {
-            _filterTimer.Stop();
-            _filterTimer.Start();
-        };
-        var lblKind = new Label { Text = "Тип:", Location = new Point(258, 10), AutoSize = true };
-        _filterKind = new ComboBox
-        {
-            Location = new Point(292, 5), Width = 78, DropDownStyle = ComboBoxStyle.DropDownList,
-        };
-        _filterKind.Items.AddRange(new object[] { "Все", "HTTP", "HTTPS", "SOCKS4", "SOCKS5" });
-        _filterKind.SelectedIndex = 0;
-        _filterKind.SelectedIndexChanged += (_, _) => OnFilterChanged();
-        var lblState = new Label { Text = "Состояние:", Location = new Point(378, 10), AutoSize = true };
-        _filterState = new ComboBox
-        {
-            Location = new Point(446, 5), Width = 112, DropDownStyle = ComboBoxStyle.DropDownList,
-        };
-        _filterState.Items.AddRange(new object[] { "Все", "Рабочие", "Мёртвые", "Непроверенные", "Нужен пароль" });
-        _filterState.SelectedIndex = 0;
-        _filterState.SelectedIndexChanged += (_, _) => OnFilterChanged();
-        var lblCountry = new Label { Text = "Страна:", Location = new Point(4, 40), AutoSize = true };
-        _filterCountry = new ComboBox
-        {
-            Location = new Point(50, 35), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList,
-        };
-        _filterCountry.Items.Add("Все страны");
-        _filterCountry.SelectedIndex = 0;
-        _filterCountry.DropDown += (_, _) => FillCountryFilter();
-        _filterCountry.SelectedIndexChanged += (_, _) => OnFilterChanged();
-        var hint = new Label
-        {
-            Text = "Сортировка — щелчок по заголовку столбца.",
-            Location = new Point(250, 40),
-            AutoSize = true,
-            ForeColor = SystemColors.GrayText,
-        };
-        _filterTimer = new System.Windows.Forms.Timer { Interval = 250 };
-        _filterTimer.Tick += (_, _) =>
-        {
-            _filterTimer.Stop();
-            RefreshList();
-        };
-        bar.Controls.AddRange(new Control[]
-        {
-            lblSearch, _search, lblKind, _filterKind, lblState, _filterState, lblCountry, _filterCountry, hint,
-        });
-        return bar;
-    }
-
-    private void RefreshList()
-    {
-        var view = FilteredProfiles().ToList();
-        _rows.Clear();
-        _list.BeginUpdate();
-        _list.Items.Clear();
-        foreach (var p in view)
-        {
-            var it = new ListViewItem(new[]
-            {
-                p.Name,
-                Kinds.ShortName(p.Kind),
-                p.Host,
-                p.Port.ToString(),
-                CountryShort(p),
-                States.Russian(p.State),
-                p.LatencyMs > 0 ? $"{p.LatencyMs} мс" : "",
-                p.ExitIp,
-                p.Group,
-            })
-            {
-                Tag = p,
-            };
-            ApplyRowStyle(it, p);
-            _list.Items.Add(it);
-            _rows[p.Id] = it;
-        }
-        _list.EndUpdate();
-        UpdateStats();
-        UpdateDetails();
-    }
-
-    private IEnumerable<ProxyProfile> FilteredProfiles()
-    {
-        IEnumerable<ProxyProfile> query = _profiles.Where(MatchesFilter);
-        if (_sortColumn < 0) return query;
-        var cmp = Comparer<ProxyProfile>.Create((a, b) => CompareProfiles(a, b, _sortColumn));
-        return _sortAsc ? query.OrderBy(p => p, cmp) : query.OrderByDescending(p => p, cmp);
-    }
-
-    private bool MatchesFilter(ProxyProfile p)
-    {
-        if (_filterKind.SelectedIndex > 0 && (int)p.Kind != _filterKind.SelectedIndex - 1) return false;
-        switch (_filterState.SelectedIndex)
-        {
-            case 1 when !States.IsWorking(p.State): return false;
-            case 2 when p.State != ProxyState.Dead: return false;
-            case 3 when p.State != ProxyState.Unknown: return false;
-            case 4 when p.State != ProxyState.Private: return false;
-        }
-        string country = SelectedCountryCode();
-        if (country.Length > 0 && !string.Equals(p.Country, country, StringComparison.OrdinalIgnoreCase)) return false;
-        string text = _search.Text.Trim();
-        if (text.Length == 0) return true;
-        string hay = $"{p.Name} {p.Address} {p.Group} {p.ExitIp} {p.Country} {GeoDb.CountryName(p.Country)} {Kinds.ShortName(p.Kind)}".ToLowerInvariant();
-        foreach (var token in text.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries))
-            if (!hay.Contains(token, StringComparison.Ordinal)) return false;
-        return true;
-    }
-
-    private string SelectedCountryCode()
-    {
-        int i = _filterCountry.SelectedIndex;
-        return i >= 0 && i < _countryCodes.Count ? _countryCodes[i] : "";
-    }
-
-    private void FillCountryFilter()
-    {
-        string current = SelectedCountryCode();
-        int oldIndex = _filterCountry.SelectedIndex;
-        var codes = _profiles
-            .Select(p => p.Country)
-            .Where(c => !string.IsNullOrWhiteSpace(c))
-            .Select(c => c.Trim().ToUpperInvariant())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(c => GeoDb.CountryName(c), StringComparer.CurrentCultureIgnoreCase)
-            .ToList();
-        bool same = codes.Count == _countryCodes.Count - 1 &&
-                    codes.Select((c, i) => string.Equals(c, _countryCodes[i + 1], StringComparison.OrdinalIgnoreCase)).All(x => x);
-        if (same) return;
-        _filterUpdating = true;
-        _countryCodes.Clear();
-        _countryCodes.Add("");
-        _countryCodes.AddRange(codes);
-        _filterCountry.Items.Clear();
-        _filterCountry.Items.Add("Все страны");
-        foreach (var c in codes) _filterCountry.Items.Add($"{c} — {GeoDb.CountryName(c)}");
-        int idx = _countryCodes.FindIndex(c => c.Equals(current, StringComparison.OrdinalIgnoreCase));
-        _filterCountry.SelectedIndex = idx >= 0 ? idx : 0;
-        _filterUpdating = false;
-        if (_filterCountry.SelectedIndex != oldIndex) RefreshList();
-    }
-
-    private void OnFilterChanged()
-    {
-        if (_filterUpdating) return;
+        if (_folder == folder) return;
+        _folder = folder;
         RefreshList();
     }
 
-    private void ListColumnClick(object? sender, ColumnClickEventArgs e)
+    private void ToggleFavoriteSelected()
     {
-        if (_sortColumn == e.Column) _sortAsc = !_sortAsc;
+        var sel = SelectedProfiles();
+        if (sel.Count == 0)
+        {
+            AppendLog("Выберите прокси в списке.");
+            return;
+        }
+        bool makeFavorite = sel.Any(p => !p.Favorite);
+        foreach (var p in sel) p.Favorite = makeFavorite;
+        SaveProfiles();
+        RefreshList();
+        AppendLog(makeFavorite ? $"Добавлено в избранное: {sel.Count}." : $"Убрано из избранного: {sel.Count}.");
+    }
+
+    private HashSet<string> SelectedIds()
+    {
+        var ids = new HashSet<string>();
+        foreach (ListViewItem it in _list.SelectedItems)
+            if (it.Tag is ProxyProfile p) ids.Add(p.Id);
+        return ids;
+    }
+
+    private void OnColumnClick(int index)
+    {
+        string col = ProxySort.ColumnId(index);
+        if (_sortColumn == col)
+        {
+            _sortAsc = !_sortAsc;
+        }
         else
         {
-            _sortColumn = e.Column;
+            _sortColumn = col;
             _sortAsc = true;
         }
         RefreshList();
     }
 
-    private static int CompareProfiles(ProxyProfile a, ProxyProfile b, int col)
+    private static TextFormatFlags AlignFlags(HorizontalAlignment align) => align switch
     {
-        int c = col switch
+        HorizontalAlignment.Right => TextFormatFlags.Right,
+        HorizontalAlignment.Center => TextFormatFlags.HorizontalCenter,
+        _ => TextFormatFlags.Left,
+    };
+
+    private void ListDrawColumnHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
+    {
+        var g = e.Graphics;
+        using (var bg = new SolidBrush(Theme.Panel2))
+            g.FillRectangle(bg, e.Bounds);
+        using (var pen = new Pen(Theme.Border))
         {
-            0 => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase),
-            1 => ((int)a.Kind).CompareTo((int)b.Kind),
-            2 => string.Compare(a.Host, b.Host, StringComparison.OrdinalIgnoreCase),
-            3 => a.Port.CompareTo(b.Port),
-            4 => string.Compare(CountrySortKey(a), CountrySortKey(b), StringComparison.CurrentCultureIgnoreCase),
-            5 => string.Compare(States.Russian(a.State), States.Russian(b.State), StringComparison.CurrentCultureIgnoreCase),
-            6 => LatencyRank(a).CompareTo(LatencyRank(b)),
-            7 => string.Compare(a.ExitIp, b.ExitIp, StringComparison.OrdinalIgnoreCase),
-            8 => string.Compare(a.Group, b.Group, StringComparison.CurrentCultureIgnoreCase),
-            _ => 0,
-        };
-        if (c == 0) c = string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
-        return c;
+            g.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            g.DrawLine(pen, e.Bounds.Right - 1, e.Bounds.Top + 7, e.Bounds.Right - 1, e.Bounds.Bottom - 7);
+        }
+        string text = e.Header?.Text ?? "";
+        if (e.ColumnIndex >= 0 && e.ColumnIndex < ProxySort.Columns.Length && ProxySort.Columns[e.ColumnIndex] == _sortColumn)
+            text += _sortAsc ? " ↑" : " ↓";
+        var align = e.Header?.TextAlign ?? HorizontalAlignment.Left;
+        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix |
+                    TextFormatFlags.SingleLine | AlignFlags(align);
+        var rect = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top, Math.Max(0, e.Bounds.Width - 14), e.Bounds.Height);
+        TextRenderer.DrawText(g, text, Theme.Ui(9f, FontStyle.Bold), rect, Theme.Dim, flags);
     }
 
-    private static string CountrySortKey(ProxyProfile p) =>
-        string.IsNullOrEmpty(p.Country) ? "" : GeoDb.CountryName(p.Country) + " " + p.Country;
+    private void ListDrawItem(object? sender, DrawListViewItemEventArgs e)
+    {
+        if (e.Item == null) return;
+        var p = e.Item.Tag as ProxyProfile;
+        var g = e.Graphics;
+        using (var bg = new SolidBrush(p != null ? RowBack(p, e.Item.Selected) : (e.Item.Selected ? Theme.Sel : Theme.Panel)))
+            g.FillRectangle(bg, e.Bounds);
+        if (p == null) return;
+        // Column 0 (status) is also drawn here so the row stays readable even if the control
+        // skips DrawSubItem for the first column.
+        var (marker, label, color) = StatusDisplay(p.State);
+        Color fore = e.Item.Selected ? Color.White : color;
+        int w = _list.Columns.Count > 0 ? _list.Columns[0].Width : 108;
+        var cell = new Rectangle(e.Bounds.Left, e.Bounds.Top, w, e.Bounds.Height);
+        TextRenderer.DrawText(g, marker, Theme.Ui(9.5f),
+            new Rectangle(cell.Left + 8, cell.Top, 16, cell.Height), fore,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(g, label, Theme.Ui(9.5f),
+            new Rectangle(cell.Left + 24, cell.Top, Math.Max(0, cell.Width - 30), cell.Height), fore,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
 
-    private static int LatencyRank(ProxyProfile p) => p.LatencyMs > 0 ? p.LatencyMs : int.MaxValue;
+    private static Color RowBack(ProxyProfile p, bool selected)
+    {
+        if (selected) return Theme.Sel;
+        return p.State switch
+        {
+            ProxyState.Dead => Theme.RowDead,
+            ProxyState.Checking => Theme.RowChecking,
+            ProxyState.Unknown => Theme.RowUnknown,
+            ProxyState.Private => Theme.RowChecking,
+            _ => Theme.RowAlive,
+        };
+    }
+
+    private void ListDrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        if (e.Item == null) return;
+        var p = e.Item.Tag as ProxyProfile;
+        var g = e.Graphics;
+        var bounds = e.Bounds;
+        bool selected = e.Item.Selected;
+        using (var bg = new SolidBrush(p != null ? RowBack(p, selected) : (selected ? Theme.Sel : Theme.Panel)))
+            g.FillRectangle(bg, bounds);
+        if (p == null) return;
+
+        int col = e.ColumnIndex;
+        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix |
+                    TextFormatFlags.SingleLine | AlignFlags(_list.Columns[col].TextAlign);
+        var rect = new Rectangle(bounds.Left + 8, bounds.Top, Math.Max(0, bounds.Width - 14), bounds.Height);
+
+        if (col == 0)
+        {
+            var (marker, label, color) = StatusDisplay(p.State);
+            Color fore = selected ? Color.White : color;
+            TextRenderer.DrawText(g, marker, Theme.Ui(9.5f),
+                new Rectangle(bounds.Left + 8, bounds.Top, 16, bounds.Height), fore,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, label, Theme.Ui(9.5f),
+                new Rectangle(bounds.Left + 24, bounds.Top, Math.Max(0, bounds.Width - 30), bounds.Height), fore,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            return;
+        }
+
+        string text = e.SubItem?.Text ?? "";
+        Color textColor = selected ? Color.White : Theme.Fg;
+        if (!selected && col == 5 && p.State != ProxyState.Dead && p.LatencyMs > 0)
+            textColor = p.LatencyMs <= ProxyFolders.FastLatencyMs ? Theme.Green : Theme.Yellow;
+        else if (!selected && col == 9 &&(text == "—" || text.Length == 0))
+            textColor = Theme.Dim;
+        TextRenderer.DrawText(g, text, Theme.Ui(9.5f), rect, textColor, flags);
+    }
+
+    private static (string marker, string label, Color color) StatusDisplay(ProxyState state) => state switch
+    {
+        ProxyState.Alive or ProxyState.Anonymous or ProxyState.Elite or ProxyState.Socks4 or ProxyState.Socks5 => ("●", "работает", Theme.Green),
+        ProxyState.Checking => ("…", "проверка", Theme.Yellow),
+        ProxyState.Dead => ("○", "мёртв", Theme.Red),
+        ProxyState.Private => ("◌", "нужен пароль", Theme.Yellow),
+        _ => ("·", "не проверен", Theme.Dim),
+    };
+
+    private static string AnonText(ProxyState state) => state switch
+    {
+        ProxyState.Elite => "Элитный",
+        ProxyState.Anonymous => "Анонимный",
+        ProxyState.Alive => "Живой",
+        ProxyState.Socks4 => "SOCKS4",
+        ProxyState.Socks5 => "SOCKS5",
+        ProxyState.Private => "Нужен пароль",
+        ProxyState.Checking => "—",
+        _ => "—",
+    };
+
+    private static string SourceLabel(string source)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return "вручную";
+        return Uri.TryCreate(source, UriKind.Absolute, out var u) ? u.Host : source;
+    }
 
     private static string CountryShort(ProxyProfile p) =>
         string.IsNullOrEmpty(p.Country) ? "" : $"{p.Country} {GeoDb.CountryName(p.Country)}";
 
-    private static void ApplyRowStyle(ListViewItem it, ProxyProfile p)
+    private string[] BuildValues(ProxyProfile p) => new[]
     {
-        it.ForeColor = p.State switch
+        "",
+        (p.Favorite ? "★ " : "") + p.Address,
+        Kinds.ShortName(p.Kind),
+        CountryShort(p),
+        AnonText(p.State),
+        p.LatencyMs > 0 && p.State != ProxyState.Dead ? $"{p.LatencyMs} мс" : "—",
+        string.IsNullOrEmpty(p.ExitIp) ? "—" : p.ExitIp,
+        p.Group,
+        SourceLabel(p.Source),
+        ProxySort.CheckedText(p.LastChecked),
+    };
+
+    private void RefreshList()
+    {
+        if (_list == null || _lblCounts == null) return;
+        var prev = SelectedIds();
+        var all = FilteredProfiles();
+        var view = all.Count > MaxRowsShown ? all.Take(MaxRowsShown).ToList() : all;
+        _refreshing = true;
+        try
         {
-            ProxyState.Dead or ProxyState.Private => Color.Gray,
-            ProxyState.Alive or ProxyState.Anonymous or ProxyState.Elite or ProxyState.Socks4 or ProxyState.Socks5 => Color.FromArgb(0, 110, 40),
-            ProxyState.Checking => Color.FromArgb(30, 80, 170),
-            _ => SystemColors.WindowText,
-        };
+            _list.BeginUpdate();
+            try
+            {
+                _list.Items.Clear();
+                _rows.Clear();
+                foreach (var p in view)
+                {
+                    var it = new ListViewItem(BuildValues(p)) { Tag = p };
+                    _list.Items.Add(it);
+                    _rows[p.Id] = it;
+                }
+                if (prev.Count > 0)
+                {
+                    foreach (ListViewItem it in _list.Items)
+                        if (it.Tag is ProxyProfile p && prev.Contains(p.Id)) it.Selected = true;
+                }
+            }
+            finally
+            {
+                _list.EndUpdate();
+            }
+            _list.Invalidate();
+        }
+        finally
+        {
+            _refreshing = false;
+        }
+        UpdateStats(all.Count);
+        UpdateFolderButtons();
+        UpdateDetails();
+    }
+
+    private List<ProxyProfile> FilteredProfiles()
+    {
+        IEnumerable<ProxyProfile> query = _profiles.Where(MatchesFilter);
+        return ProxySort.Order(query, _sortColumn, _sortAsc);
+    }
+
+    private bool MatchesFilter(ProxyProfile p)
+    {
+        if (_toggleHideDead.Checked && p.State == ProxyState.Dead) return false;
+        if (!ProxyFolders.Matches(_folder, p)) return false;
+        string text = _search.Text.Trim();
+        if (text.Length == 0) return true;
+        string hay = $"{p.Name} {p.Address} {p.Group} {p.ExitIp} {p.Country} {GeoDb.CountryName(p.Country)} {Kinds.ShortName(p.Kind)} {SourceLabel(p.Source)}".ToLowerInvariant();
+        foreach (var token in text.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            if (!hay.Contains(token, StringComparison.Ordinal)) return false;
+        return true;
     }
 
     private void RefreshRow(ProxyProfile p)
     {
         if (!_rows.TryGetValue(p.Id, out var it)) return;
-        it.SubItems[4].Text = CountryShort(p);
-        it.SubItems[5].Text = States.Russian(p.State);
-        it.SubItems[6].Text = p.LatencyMs > 0 ? $"{p.LatencyMs} мс" : "";
-        it.SubItems[7].Text = p.ExitIp;
-        ApplyRowStyle(it, p);
+        var values = BuildValues(p);
+        for (int i = 0; i < values.Length && i < it.SubItems.Count; i++)
+            it.SubItems[i].Text = values[i];
+        _list.Invalidate();
     }
 
-    private void UpdateStats()
+    private void ResortTick()
     {
+        if (_scanCts == null)
+        {
+            _resortTimer.Stop();
+            return;
+        }
+        var want = FilteredProfiles();
+        int shown = Math.Min(want.Count, MaxRowsShown);
+        bool same = _list.Items.Count == shown;
+        if (same)
+        {
+            for (int i = 0; i < shown; i++)
+            {
+                if (_list.Items[i].Tag is not ProxyProfile q || q.Id != want[i].Id)
+                {
+                    same = false;
+                    break;
+                }
+            }
+        }
+        if (!same) RefreshList();
+        else _list.Invalidate();
+    }
+
+    private void UpdateFolderButtons()
+    {
+        foreach (var kv in _folderButtons)
+        {
+            int count = ProxyFolders.Count(_profiles, kv.Key);
+            kv.Value.Text = $"{ProxyFolders.Title(kv.Key)}  ({count})";
+            kv.Value.Selected = kv.Key == _folder;
+        }
+    }
+
+    private void UpdateStats(int filterTotal = -1)
+    {
+        int total = _profiles.Count;
         int working = _profiles.Count(p => States.IsWorking(p.State));
-        int shown = _list.Items.Count;
-        _lblStats.Text = shown == _profiles.Count
-            ? $"Всего: {_profiles.Count} | рабочих: {working}"
-            : $"Всего: {_profiles.Count} | показано: {shown} | рабочих: {working}";
+        int dead = _profiles.Count(p => p.State == ProxyState.Dead);
+        int elite = _profiles.Count(p => p.State == ProxyState.Elite);
+        int srcOn = _settings.Sources.Count(s => s.Enabled);
+        int srcAll = _settings.Sources.Count;
+        var sb = new StringBuilder();
+        sb.Append($"Всего: {total}   ·   рабочих: {working}   ·   мёртвых: {dead}   ·   элитных: {elite}");
+        if (filterTotal > MaxRowsShown) sb.Append($"   ·   показаны первые {MaxRowsShown} из {filterTotal}");
+        sb.Append($"   ·   источников включено: {srcOn} из {srcAll}");
+        if (_lblCounts != null) _lblCounts.Text = sb.ToString();
     }
 
     private void UpdateDetails()
     {
+        if (_details == null) return;
         var sel = SelectedProfiles();
+        if (sel.Count == 0)
+        {
+            _details.SetMessage(
+                "Выберите прокси в списке, чтобы увидеть подробности.\r\n\r\n" +
+                "1. Нажмите «Найти прокси» или добавьте прокси вручную.\r\n" +
+                "2. Нажмите «Проверить все» — программа определит тип, анонимность, страну и скорость.\r\n" +
+                "3. Выберите рабочий прокси и нажмите «Включить прокси».\r\n\r\n" +
+                "Горячие клавиши: Ctrl+Alt+P — включить/выключить прокси, Ctrl+Alt+N — следующий рабочий прокси.\r\n" +
+                "Локальный прокси (для программ без системного прокси): «Ещё → Локальный прокси-сервер».");
+            return;
+        }
         if (sel.Count != 1)
         {
-            _details.Text = sel.Count == 0
-                ? "Выберите прокси в списке, чтобы увидеть подробности.\r\n\r\n" +
-                  "1. Нажмите «Скачать» или добавьте прокси вручную.\r\n" +
-                  "2. Нажмите «Проверить» — программа определит тип, анонимность, страну и скорость.\r\n" +
-                  "3. Выберите рабочий прокси и нажмите «Подключить».\r\n\r\n" +
-                  "Горячие клавиши: Ctrl+Alt+P — включить/выключить прокси, Ctrl+Alt+N — следующий рабочий прокси.\r\n" +
-                  "Локальный прокси (для программ без системного прокси): меню «Прокси → Локальный прокси-сервер»."
-                : $"Выбрано прокси: {sel.Count}";
+            _details.SetMessage($"Выбрано прокси: {sel.Count}");
             return;
         }
         var p = sel[0];
         string country = string.IsNullOrEmpty(p.Country) ? "—" : $"{GeoDb.CountryName(p.Country)} ({p.Country})";
-        _details.Text =
-            $"Имя: {p.Name}\r\n" +
-            $"Адрес: {p.Address}\r\n" +
-            $"Тип: {Kinds.ShortName(p.Kind)}\r\n" +
-            $"Логин: {(string.IsNullOrEmpty(p.Username) ? "—" : p.Username)}\r\n" +
-            $"Страна: {country}\r\n" +
-            $"Группа: {(string.IsNullOrEmpty(p.Group) ? "—" : p.Group)}\r\n" +
-            $"Состояние: {States.Russian(p.State)}{(p.LatencyMs > 0 ? $" ({p.LatencyMs} мс)" : "")}\r\n" +
-            $"IP выхода: {(string.IsNullOrEmpty(p.ExitIp) ? "—" : p.ExitIp)}\r\n" +
-            $"Последняя проверка: {(string.IsNullOrEmpty(p.LastChecked) ? "—" : p.LastChecked)}\r\n" +
-            (string.IsNullOrEmpty(p.Source) ? "" : $"Источник: {p.Source}\r\n") +
-            $"Заметка: {(string.IsNullOrEmpty(p.Note) ? "—" : p.Note)}";
+        _details.SetItems(new (string, string)[]
+        {
+            ("Адрес", p.Address),
+            ("Тип", Kinds.ShortName(p.Kind)),
+            ("Статус", States.Russian(p.State)),
+            ("Задержка", p.LatencyMs > 0 && p.State != ProxyState.Dead ? $"{p.LatencyMs} мс" : "—"),
+            ("Анонимность", AnonText(p.State)),
+            ("Группа", string.IsNullOrEmpty(p.Group) ? "—" : p.Group),
+            ("IP выхода", string.IsNullOrEmpty(p.ExitIp) ? "—" : p.ExitIp),
+            ("Страна", country),
+            ("Источник", string.IsNullOrEmpty(p.Source) ? "вручную" : p.Source),
+            ("Проверен", string.IsNullOrEmpty(p.LastChecked) ? "—" : p.LastChecked),
+            ("Логин", string.IsNullOrEmpty(p.Username) ? "—" : p.Username),
+            ("Имя", string.IsNullOrEmpty(p.Name) ? p.Address : p.Name),
+            ("Заметка", string.IsNullOrEmpty(p.Note) ? "—" : p.Note),
+        });
+    }
+
+    private void ShowTab(bool log)
+    {
+        _log.Visible = log;
+        _details.Visible = !log;
+        _tabLog.Selected = log;
+        _tabDetails.Selected = !log;
+    }
+
+    private void SetProgress(int value, int max)
+    {
+        _progress.Maximum = Math.Max(1, max);
+        _progress.Value = Math.Clamp(value, 0, _progress.Maximum);
+        _progress.Visible = true;
+    }
+
+    private void HideProgress()
+    {
+        _progress.Visible = false;
+        _progress.Value = 0;
+    }
+
+    private void ShowHelp()
+    {
+        using var f = new HelpForm();
+        f.ShowDialog(this);
     }
 
     private void UpdateStatus()
     {
-        _lblMode.Text = _mode switch
+        if (_lblStatus == null) return;
+        _lblStatus.Text = _mode switch
         {
             SwitchMode.Direct => "Режим: прямое соединение",
             SwitchMode.Manual => "Режим: прокси (вручную)",
@@ -753,20 +1292,119 @@ public sealed class MainForm : Form
             _ => "",
         };
         var active = ActiveProfile();
-        _lblActive.Text = active != null ? $"Активный прокси: {active.Name} [{active.Address}]" : "Активный прокси: нет";
-        _miModeDirect.Checked = _mode == SwitchMode.Direct;
-        _miKeepAlive.Checked = _mode == SwitchMode.KeepAlive;
-        _miAutoSwitch.Checked = _mode == SwitchMode.AutoSwitch;
+        if (_mode == SwitchMode.Direct || active == null)
+        {
+            _lblDot.ForeColor = Theme.Grey;
+            _lblHeaderState.Text = "Прокси выключен";
+            _lblHeaderHint.Text = "трафик идёт напрямую";
+            _btnToggleProxy.Text = "Включить прокси";
+            _btnToggleProxy.Kind = UiKind.Green;
+        }
+        else
+        {
+            _lblDot.ForeColor = Theme.Green;
+            string lat = active.LatencyMs > 0 ? $" · {active.LatencyMs} мс" : "";
+            string modeSuffix = _mode switch
+            {
+                SwitchMode.KeepAlive => " · keep-alive",
+                SwitchMode.AutoSwitch => " · автопереключение",
+                _ => "",
+            };
+            _lblHeaderState.Text = $"Активен: {active.Address}{lat}{modeSuffix}";
+            _lblHeaderHint.Text = _settings.LocalProxyEnabled ? "через локальный шлюз" : "системный прокси Windows";
+            _btnToggleProxy.Text = "Выключить прокси";
+            _btnToggleProxy.Kind = UiKind.Red;
+        }
+        _btnToggleProxy.Invalidate();
+        if (_miKeepAlive != null) _miKeepAlive.Checked = _mode == SwitchMode.KeepAlive;
+        if (_miAutoSwitch != null) _miAutoSwitch.Checked = _mode == SwitchMode.AutoSwitch;
+        if (_miLocalProxy != null) _miLocalProxy.Checked = _localProxy.IsRunning;
         _miTrayDirect.Checked = _mode == SwitchMode.Direct;
         _miTrayKeep.Checked = _mode == SwitchMode.KeepAlive;
         _miTrayAuto.Checked = _mode == SwitchMode.AutoSwitch;
-        _miLocalProxy.Checked = _localProxy.IsRunning;
         _miTrayLocal.Checked = _localProxy.IsRunning;
+        SyncAutoToggle();
         UpdateLocalLabel();
+    }
+
+    private void SyncAutoToggle()
+    {
+        if (_toggleAuto == null || _cmbInterval == null) return;
+        _syncingAuto = true;
+        try
+        {
+            _toggleAuto.Checked = _mode == SwitchMode.AutoSwitch;
+            int seconds = _mode == SwitchMode.AutoSwitch
+                ? AutoInterval()
+                : (_settings.AutoSwitchIntervalSec > 0 ? _settings.AutoSwitchIntervalSec : 60);
+            int idx = NearestIntervalIndex(seconds);
+            if (_cmbInterval.SelectedIndex != idx) _cmbInterval.SelectedIndex = idx;
+        }
+        finally
+        {
+            _syncingAuto = false;
+        }
+    }
+
+    private static int NearestIntervalIndex(int seconds)
+    {
+        int best = 2;
+        int bestDiff = int.MaxValue;
+        for (int i = 0; i < IntervalSeconds.Length; i++)
+        {
+            int d = Math.Abs(IntervalSeconds[i] - seconds);
+            if (d < bestDiff)
+            {
+                bestDiff = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private void OnAutoToggle()
+    {
+        if (_syncingAuto || _toggleAuto == null) return;
+        if (_toggleAuto.Checked)
+        {
+            int iv = IntervalSeconds[Math.Clamp(_cmbInterval.SelectedIndex, 0, IntervalSeconds.Length - 1)];
+            _settings.AutoSwitchIntervalSec = iv;
+            SaveSettings();
+            var cur = ActiveProfile();
+            var next = cur != null && States.IsWorking(cur.State) ? cur : PickNextWorking(null);
+            if (next == null)
+            {
+                AppendLog("Автопереключение: " + NoWorkingMessage());
+                SyncAutoToggle();
+                return;
+            }
+            _autoTick = 0;
+            ConnectTo(next, SwitchMode.AutoSwitch);
+        }
+        else if (_mode == SwitchMode.AutoSwitch)
+        {
+            ApplyDirect();
+        }
+    }
+
+    private void OnIntervalChanged()
+    {
+        if (_syncingAuto || _cmbInterval == null) return;
+        int iv = IntervalSeconds[Math.Clamp(_cmbInterval.SelectedIndex, 0, IntervalSeconds.Length - 1)];
+        if (_settings.AutoSwitchIntervalSec == iv) return;
+        _settings.AutoSwitchIntervalSec = iv;
+        SaveSettings();
+        if (_mode == SwitchMode.AutoSwitch)
+        {
+            _autoTick = 0;
+            UpdateStatus();
+            AppendLog($"Интервал автопереключения: {iv} с.");
+        }
     }
 
     private void UpdateLocalLabel()
     {
+        if (_lblLocal == null) return;
         if (_localProxy.IsRunning)
         {
             _lblLocal.Text =
@@ -782,7 +1420,7 @@ public sealed class MainForm : Form
     private static string FmtBytes(long b) =>
         b < 1024 ? $"{b} Б" : b < 1048576 ? $"{b / 1024.0:0.0} КБ" : $"{b / 1048576.0:0.0} МБ";
 
-    private int AutoInterval() => _settings.AutoSwitchIntervalSec <= 0 ? 10 : _settings.AutoSwitchIntervalSec;
+    private int AutoInterval() => _settings.AutoSwitchIntervalSec <= 0 ? 60 : _settings.AutoSwitchIntervalSec;
 
     private List<ProxyProfile> SelectedProfiles()
     {
@@ -844,7 +1482,7 @@ public sealed class MainForm : Form
             // balloon tips may be disabled by the system
         }
         UpdateStatus();
-        UpdateDetails();
+        RefreshList();
     }
 
     private void ApplyDirect(bool switchSystemProxy = true)
@@ -867,6 +1505,7 @@ public sealed class MainForm : Form
         SaveSettings();
         if (wasActive) AppendLog("Прямое соединение (без прокси).");
         UpdateStatus();
+        RefreshList();
     }
 
     private ProxyProfile? PickNextWorking(string? excludeId) =>
@@ -915,7 +1554,7 @@ public sealed class MainForm : Form
             var next = cur != null && States.IsWorking(cur.State) ? cur : PickNextWorking(null);
             if (next == null)
             {
-                AppendLog("Ctrl+Alt+P: " + NoWorkingMessage());
+                AppendLog("Включение прокси: " + NoWorkingMessage());
                 return;
             }
             ConnectTo(next, SwitchMode.Manual);
@@ -923,7 +1562,7 @@ public sealed class MainForm : Form
         else
         {
             ApplyDirect();
-            AppendLog("Ctrl+Alt+P: прокси выключен.");
+            AppendLog("Прокси выключен.");
         }
     }
 
@@ -1032,7 +1671,7 @@ public sealed class MainForm : Form
             {
                 if (string.IsNullOrWhiteSpace(_settings.GeoUrl))
                 {
-                    if (force) AppendLog("URL базы стран не задан (Вид → Настройки → Страны).");
+                    if (force) AppendLog("URL базы стран не задан (Настройки → Страны).");
                 }
                 else
                 {
@@ -1059,8 +1698,9 @@ public sealed class MainForm : Form
         if (_profiles.Count == 0) return;
         foreach (var p in _profiles)
         {
+            // Never erase a country that is already known (for example, set for a domain host by hand).
             string c = _geo.Lookup(p.Host);
-            if (c != p.Country) p.Country = c;
+            if (c.Length > 0 && c != p.Country) p.Country = c;
         }
         if (!IsDisposed && IsHandleCreated) RefreshList();
     }
@@ -1078,7 +1718,7 @@ public sealed class MainForm : Form
         if (_updating) return;
         if (string.IsNullOrWhiteSpace(_settings.UpdateUrl))
         {
-            if (!silent) AppendLog("URL манифеста обновлений не задан (Вид → Настройки → Обновления).");
+            if (!silent) AppendLog("URL манифеста обновлений не задан (Настройки → Обновления).");
             return;
         }
         _updating = true;
@@ -1101,7 +1741,7 @@ public sealed class MainForm : Form
             {
                 try
                 {
-                    _tray.ShowBalloonTip(4000, "ProxyGate", $"Доступно обновление {manifest.Version}. Меню «Вид → Проверить обновления».", ToolTipIcon.Info);
+                    _tray.ShowBalloonTip(4000, "ProxyGate", $"Доступно обновление {manifest.Version}. Меню «Ещё → Проверить обновления».", ToolTipIcon.Info);
                 }
                 catch
                 {
@@ -1118,19 +1758,17 @@ public sealed class MainForm : Form
             Directory.CreateDirectory(_store.UpdateDir);
             string dest = Path.Combine(_store.UpdateDir, "ProxyGate.new.exe");
             AppendLog("Загрузка обновления…");
-            _progress.Visible = true;
-            _progress.Maximum = 100;
-            _progress.Value = 0;
+            SetProgress(0, 100);
             var progress = new Progress<double>(v =>
             {
-                if (!IsDisposed) _progress.Value = Math.Min(100, (int)(v * 100));
+                if (!IsDisposed) SetProgress((int)(v * 100), 100);
             });
             await Updates.DownloadFileAsync(manifest.Url, dest, manifest.Sha256, CancellationToken.None, progress);
-            _progress.Visible = false;
-            AppendLog("Обновление загружено и проверено. Перезапуск…");
-            if (!UpdateInstaller.Launch(dest, _store.UpdateDir, out string err))
+            HideProgress();
+            AppendLog("Обновление загружено и проверено. Применяю…");
+            if (!UpdateInstaller.ApplyAndRestart(dest, out string err))
             {
-                AppendLog("Не удалось запустить установку обновления: " + err);
+                AppendLog("Не удалось применить обновление: " + err);
                 return;
             }
             _exiting = true;
@@ -1138,7 +1776,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _progress.Visible = false;
+            HideProgress();
             AppendLog("Ошибка проверки обновлений: " + ex.Message);
         }
         finally
@@ -1159,7 +1797,7 @@ public sealed class MainForm : Form
         var sources = _settings.Sources.Where(s => s.Enabled && ProxySourceCatalog.IsValidUrl(s.Url)).ToList();
         if (sources.Count == 0)
         {
-            AppendLog("Нет включённых источников списков. Добавьте их в «Прокси → Источники списков…».");
+            AppendLog("Нет включённых источников списков. Добавьте их в «Ещё → Источники списков…».");
             return;
         }
         await RunDownloadAsync(sources, scheduled: false);
@@ -1197,8 +1835,16 @@ public sealed class MainForm : Form
         try
         {
             using var http = HttpClients.Create(TimeSpan.FromSeconds(30));
-            http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "ProxyGate/1.4");
-            var results = await Task.WhenAll(sources.Select(s => ProxySourceFetcher.FetchAsync(http, s)));
+            http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "ProxyGate/1.5");
+
+            // One request at a time with a short pause: no burst of parallel connections.
+            var results = new List<SourceFetchResult>(sources.Count);
+            for (int i = 0; i < sources.Count; i++)
+            {
+                results.Add(await ProxySourceFetcher.FetchAsync(http, sources[i]));
+                if (i + 1 < sources.Count)
+                    await Task.Delay(200);
+            }
 
             int totalFound = 0, totalAdded = 0, notModified = 0;
             string now = DateTime.UtcNow.ToString("O");
@@ -1365,8 +2011,6 @@ public sealed class MainForm : Form
             active.LatencyMs = res.LatencyMs;
             active.ExitIp = res.ExitIp;
             active.LastChecked = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-            RefreshRow(active);
-            UpdateStats();
             UpdateDetails();
             if (!States.IsWorking(res.State))
             {
@@ -1383,6 +2027,11 @@ public sealed class MainForm : Form
                     AppendLog("Keep-Alive: рабочих прокси больше нет. Включено прямое соединение.");
                     ApplyDirect(switchSystemProxy: false);
                 }
+            }
+            else
+            {
+                RefreshList();
+                UpdateStatus();
             }
         }
         catch (Exception ex)
@@ -1422,7 +2071,7 @@ public sealed class MainForm : Form
     {
         if (isNew)
         {
-            p.Country = _geo.Lookup(p.Host);
+            if (p.Country.Length == 0) p.Country = _geo.Lookup(p.Host);
             _profiles.Add(p);
         }
         else if (_activeId == p.Id)
@@ -1450,6 +2099,12 @@ public sealed class MainForm : Form
         var copy = p.Clone();
         copy.Name = p.Name + " (копия)";
         copy.Country = p.Country;
+        copy.State = ProxyState.Unknown;
+        copy.LatencyMs = 0;
+        copy.ExitIp = "";
+        copy.LastChecked = "";
+        copy.Source = "";
+        copy.MissCount = 0;
         _profiles.Add(copy);
         SaveProfiles();
         RefreshList();
@@ -1524,7 +2179,6 @@ public sealed class MainForm : Form
         }
         SaveProfiles();
         RefreshList();
-        UpdateStats();
         AppendLog($"Удалено прокси ({what}): {removed}.");
     }
 
@@ -1626,6 +2280,8 @@ public sealed class MainForm : Form
         ApplyLocalProxySetting();
         RegisterHotKeys();
         UpdateStatus();
+        RefreshList();
+        BuildMoreMenuOnce();
         _miDelDeadOld.Text = $"Удалить мёртвые старше {Math.Max(1, _settings.DeadRetentionDays)} дн.";
         AppendLog("Выбор прокси: " + ProxySelector.DescribeRules(_settings) + ".");
         AppendLog("Настройки сохранены.");
@@ -1648,7 +2304,7 @@ public sealed class MainForm : Form
     {
         if (_profiles.Count == 0)
         {
-            AppendLog("Список пуст — нажмите «Скачать» или импортируйте прокси.");
+            AppendLog("Список пуст — нажмите «Найти прокси» или импортируйте прокси.");
             return;
         }
         _ = ScanAsync(_profiles.ToList());
@@ -1656,13 +2312,13 @@ public sealed class MainForm : Form
 
     private void ScanFiltered()
     {
-        var targets = FilteredProfiles().ToList();
+        var targets = FilteredProfiles();
         if (targets.Count == 0)
         {
             AppendLog("Под фильтр не попал ни один прокси.");
             return;
         }
-        _ = ScanAsync(targets);
+        _ = ScanAsync(targets.Take(MaxRowsShown).ToList());
     }
 
     private async Task ScanAsync(List<ProxyProfile> targets)
@@ -1676,11 +2332,12 @@ public sealed class MainForm : Form
 
         _scanCts = new CancellationTokenSource();
         var ct = _scanCts.Token;
-        _btnStop.Enabled = true;
-        _miStop.Enabled = true;
-        _progress.Visible = true;
-        _progress.Maximum = targets.Count;
-        _progress.Value = 0;
+        _scanTotal = targets.Count;
+        _btnStopBtn.Enabled = true;
+        _btnCheckAll.Enabled = false;
+        _btnCheckSel.Enabled = false;
+        SetProgress(0, targets.Count);
+        _resortTimer.Start();
 
         foreach (var p in targets)
         {
@@ -1689,7 +2346,8 @@ public sealed class MainForm : Form
             p.ExitIp = "";
         }
         RefreshList();
-        AppendLog($"Проверка: {targets.Count} прокси, потоков {Math.Max(1, _settings.Threads)}, таймаут {_settings.TimeoutMs} мс, цель {_settings.TestUrl}");
+        _lblStatus.Text = $"Проверка: 0 из {targets.Count}";
+        AppendLog($"Проверка: {targets.Count} прокси, потоков {Math.Max(1, _settings.Threads)}, пауза {Math.Max(0, _settings.CheckDelayMs)} мс, таймаут {_settings.TimeoutMs} мс, цель {_settings.TestUrl}");
 
         var opt = BuildOptions();
         try
@@ -1716,6 +2374,7 @@ public sealed class MainForm : Form
 
         int done = 0;
         int alive = 0;
+        int delayMs = Math.Clamp(_settings.CheckDelayMs, 0, 5000);
         using var sem = new SemaphoreSlim(Math.Max(1, _settings.Threads));
         var tasks = new List<Task>(targets.Count);
         foreach (var p in targets)
@@ -1745,7 +2404,15 @@ public sealed class MainForm : Form
                 }
                 finally
                 {
-                    if (acquired) sem.Release();
+                    if (acquired)
+                    {
+                        if (delayMs > 0)
+                        {
+                            // Small pause per worker keeps the connection rate low.
+                            try { await Task.Delay(delayMs, ct).ConfigureAwait(false); } catch (OperationCanceledException) { }
+                        }
+                        sem.Release();
+                    }
                     int d = Interlocked.Increment(ref done);
                     if (!IsDisposed && IsHandleCreated)
                     {
@@ -1754,10 +2421,9 @@ public sealed class MainForm : Form
                             BeginInvoke(new Action(() =>
                             {
                                 if (IsDisposed) return;
-                                if (d <= _progress.Maximum) _progress.Value = Math.Min(d, _progress.Maximum);
+                                SetProgress(d, _scanTotal);
+                                _lblStatus.Text = $"Проверка: {Math.Min(d, _scanTotal)} из {_scanTotal}";
                                 RefreshRow(profile);
-                                UpdateStats();
-                                UpdateDetails();
                             }));
                         }
                         catch (InvalidOperationException)
@@ -1783,14 +2449,17 @@ public sealed class MainForm : Form
             AppendLog("Ошибка проверки: " + ex.Message);
         }
 
+        _resortTimer.Stop();
         _scanCts?.Dispose();
         _scanCts = null;
         if (!IsDisposed)
         {
-            _btnStop.Enabled = false;
-            _miStop.Enabled = false;
-            _progress.Visible = false;
+            _btnStopBtn.Enabled = false;
+            _btnCheckAll.Enabled = true;
+            _btnCheckSel.Enabled = true;
+            HideProgress();
             RefreshList();
+            UpdateStatus();
         }
         SaveProfiles();
     }
@@ -1828,6 +2497,7 @@ public sealed class MainForm : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
+        UpdateInstaller.CleanupOld();
         RegisterHotKeys();
         AppendLog($"ProxyGate {CurrentVersion()} запущен. Файлы данных: {ProfileStore.DefaultDir()}");
         if (SystemProxy.IsProxyEnabled())
@@ -1842,14 +2512,6 @@ public sealed class MainForm : Form
         if (!_firstShown)
         {
             _firstShown = true;
-            try
-            {
-                _split.SplitterDistance = Math.Max(300, (int)(_split.Width * 0.64));
-            }
-            catch
-            {
-                // layout not ready
-            }
             if (_settings.DownloadOnStartup) _ = DownloadDueSourcesAsync();
             _ = InitGeoAsync(force: false);
             if (_settings.CheckUpdatesOnStartup && !string.IsNullOrWhiteSpace(_settings.UpdateUrl))

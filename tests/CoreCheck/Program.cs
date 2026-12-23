@@ -693,5 +693,44 @@ Check(!repDirect.ViaProxy && repDirect.ExitIp == "10.0.0.1" && repDirect.Headers
 var repDead = await ConnectionChecker.RunAsync(new ProxyProfile { Name = "dead", Host = "127.0.0.1", Port = closedPort, Kind = ProxyKind.Http }, optC, geoC, new[] { "8.8.8.8" });
 Check(!repDead.ProxyReachable && !repDead.HasLeaks && repDead.Summary.Contains("не отвечает"), "conn: live dead proxy");
 
+// ---------- new: ping sorting, dead proxies at the end, sidebar folders ----------
+ProxyProfile Sp(string addr, ProxyState st, int latency, ProxyKind kind = ProxyKind.Http, bool fav = false, string source = "") =>
+    new() { Name = addr, Host = addr.Split(':')[0], Port = int.Parse(addr.Split(':')[1]), State = st, LatencyMs = latency, Kind = kind, Favorite = fav, Source = source };
+var sortList = new List<ProxyProfile>
+{
+    Sp("10.0.0.9:80", ProxyState.Dead, 5),
+    Sp("10.0.0.3:80", ProxyState.Elite, 420),
+    Sp("10.0.0.1:80", ProxyState.Alive, 0),
+    Sp("10.0.0.4:80", ProxyState.Socks5, 90, ProxyKind.Socks5),
+    Sp("10.0.0.2:80", ProxyState.Anonymous, 0, ProxyKind.Http, true),
+    Sp("10.0.0.5:80", ProxyState.Alive, 180),
+    Sp("10.0.0.6:80", ProxyState.Unknown, 0),
+    Sp("10.0.0.7:80", ProxyState.Private, 0),
+    Sp("10.0.0.8:80", ProxyState.Dead, 0),
+};
+var byPing = ProxySort.Order(sortList);
+Check(byPing[0].Host == "10.0.0.4" && byPing[1].Host == "10.0.0.5" && byPing[2].Host == "10.0.0.3", $"sort: default column is ping ascending ({string.Join(",", byPing.Take(3).Select(p => p.LatencyMs))})");
+Check(byPing[^1].State == ProxyState.Dead && byPing[^2].State == ProxyState.Dead, "sort: dead proxies are at the end");
+Check(byPing.Skip(3).Take(4).All(p => p.LatencyMs == 0), "sort: proxies without latency go after measured ones");
+var byPingDesc = ProxySort.Order(sortList, "latency", ascending: false);
+Check(byPingDesc[0].Host == "10.0.0.3" && byPingDesc[1].Host == "10.0.0.5" && byPingDesc[2].Host == "10.0.0.4", "sort: ping descending measured first");
+Check(byPingDesc[^1].State == ProxyState.Dead && byPingDesc[^2].State == ProxyState.Dead, "sort: dead proxies stay at the end in descending order");
+Check(byPingDesc.Skip(3).Take(4).All(p => p.LatencyMs == 0), "sort: no-latency proxies stay before dead ones in descending order");
+var byAddressDesc = ProxySort.Order(sortList, "address", ascending: false);
+Check(byAddressDesc[^1].State == ProxyState.Dead && byAddressDesc[^2].State == ProxyState.Dead, "sort: dead proxies are last for any column");
+Check(byAddressDesc[0].Host == "10.0.0.7", "sort: address descending keeps dead at the bottom (first is 10.0.0.7:80, got " + byAddressDesc[0].Host + ")");
+var byKind = ProxySort.Order(sortList, "kind");
+Check(byKind[0].Kind == ProxyKind.Http && byKind[^1].State == ProxyState.Dead, "sort: kind column");
+Check(ProxySort.Columns.Length == 10 && ProxySort.ColumnId(5) == "latency" && ProxySort.ColumnIndex("latency") == 5 && ProxySort.Normalize("bogus") == "latency" && ProxySort.Normalize(null) == "latency", "sort: column ids");
+Check(ProxySort.CheckedText("2026-01-05 10:11:12").EndsWith("10:11") && ProxySort.CheckedText("") == "—" && ProxySort.CheckedText("bad") == "bad", "sort: checked text");
+Check(ProxyFolders.Matches(ProxyFolders.All, sortList[0]) && ProxyFolders.Matches(ProxyFolders.Alive, sortList[1]) && ProxyFolders.Matches(ProxyFolders.Fast, sortList[3]) && ProxyFolders.Matches(ProxyFolders.Fast, sortList[5]) && !ProxyFolders.Matches(ProxyFolders.Fast, sortList[4]), "folders: all/alive/fast");
+Check(ProxyFolders.Matches(ProxyFolders.Elite, sortList[1]) && ProxyFolders.Matches(ProxyFolders.Favorites, sortList[4]) && ProxyFolders.Matches(ProxyFolders.Manual, sortList[0]) && !ProxyFolders.Matches(ProxyFolders.Manual, Sp("1.1.1.1:80", ProxyState.Alive, 10, ProxyKind.Http, false, "https://x/list.txt")), "folders: elite/favorites/manual");
+Check(ProxyFolders.Matches(ProxyFolders.Socks5, sortList[3]) && ProxyFolders.Matches(ProxyFolders.Http, sortList[1]) && !ProxyFolders.Matches(ProxyFolders.Http, sortList[3]) && ProxyFolders.Matches(ProxyFolders.Unknown, sortList[6]) && ProxyFolders.Matches(ProxyFolders.Dead, sortList[0]) && !ProxyFolders.Matches(ProxyFolders.Dead, sortList[1]), "folders: kind/unknown/dead");
+Check(ProxyFolders.Ids.Length == 11 && ProxyFolders.Count(sortList, ProxyFolders.All) == sortList.Count && ProxyFolders.Count(sortList, ProxyFolders.Dead) == 2 && ProxyFolders.Title(ProxyFolders.Fast) == "Быстрые (<500 мс)" && ProxyFolders.Title("nope") == "Все прокси", "folders: ids, titles and counts");
+var cloneFav = sortList[4].Clone();
+Check(cloneFav.Favorite && cloneFav.Host == sortList[4].Host && cloneFav.Id != sortList[4].Id, "clone keeps favorite flag");
+var newSettings = new AppSettings();
+Check(newSettings.Threads == 8 && newSettings.CheckDelayMs == 30, $"defaults: threads={newSettings.Threads} delay={newSettings.CheckDelayMs}");
+
 Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECK(S) FAILED");
 Environment.Exit(failures == 0 ? 0 : 1);
