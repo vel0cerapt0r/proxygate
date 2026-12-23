@@ -9,7 +9,6 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>ProxyGate.App</RootNamespace>
     <AssemblyName>ProxyGate</AssemblyName>
-    <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationManifest>ProxyGate.exe.manifest</ApplicationManifest>
     <Version>1.5.1</Version>
