@@ -516,6 +516,12 @@ geoUnsorted.LoadFromCsv("10.0.4.0,10.0.7.255,DE\n10.0.0.0,10.0.3.255,FR\n");
 Check(geoUnsorted.Lookup("10.0.1.1") == "FR" && geoUnsorted.Lookup("10.0.6.6") == "DE", "geo unsorted input");
 Check(GeoDb.CountryName("de") == "Германия" && GeoDb.CountryName("XX") == "XX" && GeoDb.CountryName("") == "", "geo country names");
 
+Check(ProxyTester.IsCertificateTrusted(System.Net.Security.SslPolicyErrors.None) &&
+    !ProxyTester.IsCertificateTrusted(System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors) &&
+    !ProxyTester.IsCertificateTrusted(System.Net.Security.SslPolicyErrors.RemoteCertificateNameMismatch) &&
+    !ProxyTester.IsCertificateTrusted(System.Net.Security.SslPolicyErrors.RemoteCertificateNotAvailable),
+    "TLS rejects untrusted and hostname-mismatched certificates");
+
 // ---------- new: updates ----------
 Check(Updates.IsNewer("1.1.0", "1.0.0") && Updates.IsNewer("v2.0", "1.9.9") && !Updates.IsNewer("1.0.0", "1.0.0") && !Updates.IsNewer("1.0.0", "1.0.1"), "version compare");
 Check(Updates.IsNewer("1.2.0-beta", "1.1.0") && !Updates.IsNewer("bad", "1.0.0"), "version compare edge cases");
