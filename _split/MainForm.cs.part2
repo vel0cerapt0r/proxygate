@@ -1,0 +1,859 @@
+
+    private void SaveSettings()
+    {
+        _settings.ActiveId = _activeId ?? "";
+        _settings.Mode = _mode switch
+        {
+            SwitchMode.Manual => "manual",
+            SwitchMode.KeepAlive => "keepalive",
+            SwitchMode.AutoSwitch => "auto",
+            _ => "direct",
+        };
+        _store.SaveSettings(_settings);
+    }
+
+    private void AppendLog(string text)
+    {
+        if (IsDisposed) return;
+        _log.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");
+    }
+
+    private void ShowMain()
+    {
+        if (!Visible) Show();
+        ShowInTaskbar = true;
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    private void ExitApp()
+    {
+        _exiting = true;
+        Close();
+    }
+
+    // -------------------------------------------------------------- folders, filters, table
+
+    private void SetFolder(string folder)
+    {
+        if (_folder == folder) return;
+        _folder = folder;
+        RefreshList();
+    }
+
+    private void ToggleFavoriteSelected()
+    {
+        var sel = SelectedProfiles();
+        if (sel.Count == 0)
+        {
+            AppendLog("Выберите прокси в списке.");
+            return;
+        }
+        bool makeFavorite = sel.Any(p => !p.Favorite);
+        foreach (var p in sel) p.Favorite = makeFavorite;
+        SaveProfiles();
+        RefreshList();
+        AppendLog(makeFavorite ? $"Добавлено в избранное: {sel.Count}." : $"Убрано из избранного: {sel.Count}.");
+    }
+
+    private HashSet<string> SelectedIds()
+    {
+        var ids = new HashSet<string>();
+        foreach (ListViewItem it in _list.SelectedItems)
+            if (it.Tag is ProxyProfile p) ids.Add(p.Id);
+        return ids;
+    }
+
+    private void OnColumnClick(int index)
+    {
+        string col = ProxySort.ColumnId(index);
+        if (_sortColumn == col)
+        {
+            _sortAsc = !_sortAsc;
+        }
+        else
+        {
+            _sortColumn = col;
+            _sortAsc = true;
+        }
+        RefreshList();
+    }
+
+    private static TextFormatFlags AlignFlags(HorizontalAlignment align) => align switch
+    {
+        HorizontalAlignment.Right => TextFormatFlags.Right,
+        HorizontalAlignment.Center => TextFormatFlags.HorizontalCenter,
+        _ => TextFormatFlags.Left,
+    };
+
+    private void ListDrawColumnHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
+    {
+        var g = e.Graphics;
+        using (var bg = new SolidBrush(Theme.Panel2))
+            g.FillRectangle(bg, e.Bounds);
+        using (var pen = new Pen(Theme.Border))
+        {
+            g.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            g.DrawLine(pen, e.Bounds.Right - 1, e.Bounds.Top + 7, e.Bounds.Right - 1, e.Bounds.Bottom - 7);
+        }
+        string text = e.Header?.Text ?? "";
+        if (e.ColumnIndex >= 0 && e.ColumnIndex < ProxySort.Columns.Length && ProxySort.Columns[e.ColumnIndex] == _sortColumn)
+            text += _sortAsc ? " ↑" : " ↓";
+        var align = e.Header?.TextAlign ?? HorizontalAlignment.Left;
+        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix |
+                    TextFormatFlags.SingleLine | AlignFlags(align);
+        var rect = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top, Math.Max(0, e.Bounds.Width - 14), e.Bounds.Height);
+        TextRenderer.DrawText(g, text, Theme.Ui(9f, FontStyle.Bold), rect, Theme.Dim, flags);
+    }
+
+    private void ListDrawItem(object? sender, DrawListViewItemEventArgs e)
+    {
+        if (e.Item == null) return;
+        var p = e.Item.Tag as ProxyProfile;
+        var g = e.Graphics;
+        using (var bg = new SolidBrush(p != null ? RowBack(p, e.Item.Selected) : (e.Item.Selected ? Theme.Sel : Theme.Panel)))
+            g.FillRectangle(bg, e.Bounds);
+        if (p == null) return;
+        // Column 0 (status) is also drawn here so the row stays readable even if the control
+        // skips DrawSubItem for the first column.
+        var (marker, label, color) = StatusDisplay(p.State);
+        Color fore = e.Item.Selected ? Color.White : color;
+        int w = _list.Columns.Count > 0 ? _list.Columns[0].Width : 108;
+        var cell = new Rectangle(e.Bounds.Left, e.Bounds.Top, w, e.Bounds.Height);
+        TextRenderer.DrawText(g, marker, Theme.Ui(9.5f),
+            new Rectangle(cell.Left + 8, cell.Top, 16, cell.Height), fore,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(g, label, Theme.Ui(9.5f),
+            new Rectangle(cell.Left + 24, cell.Top, Math.Max(0, cell.Width - 30), cell.Height), fore,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    private static Color RowBack(ProxyProfile p, bool selected)
+    {
+        if (selected) return Theme.Sel;
+        return p.State switch
+        {
+            ProxyState.Dead => Theme.RowDead,
+            ProxyState.Checking => Theme.RowChecking,
+            ProxyState.Unknown => Theme.RowUnknown,
+            ProxyState.Private => Theme.RowChecking,
+            _ => Theme.RowAlive,
+        };
+    }
+
+    private void ListDrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        if (e.Item == null) return;
+        var p = e.Item.Tag as ProxyProfile;
+        var g = e.Graphics;
+        var bounds = e.Bounds;
+        bool selected = e.Item.Selected;
+        using (var bg = new SolidBrush(p != null ? RowBack(p, selected) : (selected ? Theme.Sel : Theme.Panel)))
+            g.FillRectangle(bg, bounds);
+        if (p == null) return;
+
+        int col = e.ColumnIndex;
+        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix |
+                    TextFormatFlags.SingleLine | AlignFlags(_list.Columns[col].TextAlign);
+        var rect = new Rectangle(bounds.Left + 8, bounds.Top, Math.Max(0, bounds.Width - 14), bounds.Height);
+
+        if (col == 0)
+        {
+            var (marker, label, color) = StatusDisplay(p.State);
+            Color fore = selected ? Color.White : color;
+            TextRenderer.DrawText(g, marker, Theme.Ui(9.5f),
+                new Rectangle(bounds.Left + 8, bounds.Top, 16, bounds.Height), fore,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, label, Theme.Ui(9.5f),
+                new Rectangle(bounds.Left + 24, bounds.Top, Math.Max(0, bounds.Width - 30), bounds.Height), fore,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            return;
+        }
+
+        string text = e.SubItem?.Text ?? "";
+        Color textColor = selected ? Color.White : Theme.Fg;
+        if (!selected && col == 5 && p.State != ProxyState.Dead && p.LatencyMs > 0)
+            textColor = p.LatencyMs <= ProxyFolders.FastLatencyMs ? Theme.Green : Theme.Yellow;
+        else if (!selected && col == 9 &&(text == "—" || text.Length == 0))
+            textColor = Theme.Dim;
+        TextRenderer.DrawText(g, text, Theme.Ui(9.5f), rect, textColor, flags);
+    }
+
+    private static (string marker, string label, Color color) StatusDisplay(ProxyState state) => state switch
+    {
+        ProxyState.Alive or ProxyState.Anonymous or ProxyState.Elite or ProxyState.Socks4 or ProxyState.Socks5 => ("●", "работает", Theme.Green),
+        ProxyState.Checking => ("…", "проверка", Theme.Yellow),
+        ProxyState.Dead => ("○", "мёртв", Theme.Red),
+        ProxyState.Private => ("◌", "нужен пароль", Theme.Yellow),
+        _ => ("·", "не проверен", Theme.Dim),
+    };
+
+    private static string AnonText(ProxyState state) => state switch
+    {
+        ProxyState.Elite => "Элитный",
+        ProxyState.Anonymous => "Анонимный",
+        ProxyState.Alive => "Живой",
+        ProxyState.Socks4 => "SOCKS4",
+        ProxyState.Socks5 => "SOCKS5",
+        ProxyState.Private => "Нужен пароль",
+        ProxyState.Checking => "—",
+        _ => "—",
+    };
+
+    private static string SourceLabel(string source)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return "вручную";
+        return Uri.TryCreate(source, UriKind.Absolute, out var u) ? u.Host : source;
+    }
+
+    private static string CountryShort(ProxyProfile p) =>
+        string.IsNullOrEmpty(p.Country) ? "" : $"{p.Country} {GeoDb.CountryName(p.Country)}";
+
+    private string[] BuildValues(ProxyProfile p) => new[]
+    {
+        "",
+        (p.Favorite ? "★ " : "") + p.Address,
+        Kinds.ShortName(p.Kind),
+        CountryShort(p),
+        AnonText(p.State),
+        p.LatencyMs > 0 && p.State != ProxyState.Dead ? $"{p.LatencyMs} мс" : "—",
+        string.IsNullOrEmpty(p.ExitIp) ? "—" : p.ExitIp,
+        p.Group,
+        SourceLabel(p.Source),
+        ProxySort.CheckedText(p.LastChecked),
+    };
+
+    private void RefreshList()
+    {
+        if (_list == null || _lblCounts == null) return;
+        var prev = SelectedIds();
+        var all = FilteredProfiles();
+        var view = all.Count > MaxRowsShown ? all.Take(MaxRowsShown).ToList() : all;
+        _refreshing = true;
+        try
+        {
+            _list.BeginUpdate();
+            try
+            {
+                _list.Items.Clear();
+                _rows.Clear();
+                foreach (var p in view)
+                {
+                    var it = new ListViewItem(BuildValues(p)) { Tag = p };
+                    _list.Items.Add(it);
+                    _rows[p.Id] = it;
+                }
+                if (prev.Count > 0)
+                {
+                    foreach (ListViewItem it in _list.Items)
+                        if (it.Tag is ProxyProfile p && prev.Contains(p.Id)) it.Selected = true;
+                }
+            }
+            finally
+            {
+                _list.EndUpdate();
+            }
+            _list.Invalidate();
+        }
+        finally
+        {
+            _refreshing = false;
+        }
+        UpdateStats(all.Count);
+        UpdateFolderButtons();
+        UpdateDetails();
+    }
+
+    private List<ProxyProfile> FilteredProfiles()
+    {
+        IEnumerable<ProxyProfile> query = _profiles.Where(MatchesFilter);
+        return ProxySort.Order(query, _sortColumn, _sortAsc);
+    }
+
+    private bool MatchesFilter(ProxyProfile p)
+    {
+        if (_toggleHideDead.Checked && p.State == ProxyState.Dead) return false;
+        if (!ProxyFolders.Matches(_folder, p)) return false;
+        string text = _search.Text.Trim();
+        if (text.Length == 0) return true;
+        string hay = $"{p.Name} {p.Address} {p.Group} {p.ExitIp} {p.Country} {GeoDb.CountryName(p.Country)} {Kinds.ShortName(p.Kind)} {SourceLabel(p.Source)}".ToLowerInvariant();
+        foreach (var token in text.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            if (!hay.Contains(token, StringComparison.Ordinal)) return false;
+        return true;
+    }
+
+    private void RefreshRow(ProxyProfile p)
+    {
+        if (!_rows.TryGetValue(p.Id, out var it)) return;
+        var values = BuildValues(p);
+        for (int i = 0; i < values.Length && i < it.SubItems.Count; i++)
+            it.SubItems[i].Text = values[i];
+        _list.Invalidate();
+    }
+
+    private void ResortTick()
+    {
+        if (_scanCts == null)
+        {
+            _resortTimer.Stop();
+            return;
+        }
+        var want = FilteredProfiles();
+        int shown = Math.Min(want.Count, MaxRowsShown);
+        bool same = _list.Items.Count == shown;
+        if (same)
+        {
+            for (int i = 0; i < shown; i++)
+            {
+                if (_list.Items[i].Tag is not ProxyProfile q || q.Id != want[i].Id)
+                {
+                    same = false;
+                    break;
+                }
+            }
+        }
+        if (!same) RefreshList();
+        else _list.Invalidate();
+    }
+
+    private void UpdateFolderButtons()
+    {
+        foreach (var kv in _folderButtons)
+        {
+            int count = ProxyFolders.Count(_profiles, kv.Key);
+            kv.Value.Text = $"{ProxyFolders.Title(kv.Key)}  ({count})";
+            kv.Value.Selected = kv.Key == _folder;
+        }
+    }
+
+    private void UpdateStats(int filterTotal = -1)
+    {
+        int total = _profiles.Count;
+        int working = _profiles.Count(p => States.IsWorking(p.State));
+        int dead = _profiles.Count(p => p.State == ProxyState.Dead);
+        int elite = _profiles.Count(p => p.State == ProxyState.Elite);
+        int srcOn = _settings.Sources.Count(s => s.Enabled);
+        int srcAll = _settings.Sources.Count;
+        var sb = new StringBuilder();
+        sb.Append($"Всего: {total}   ·   рабочих: {working}   ·   мёртвых: {dead}   ·   элитных: {elite}");
+        if (filterTotal > MaxRowsShown) sb.Append($"   ·   показаны первые {MaxRowsShown} из {filterTotal}");
+        sb.Append($"   ·   источников включено: {srcOn} из {srcAll}");
+        if (_lblCounts != null) _lblCounts.Text = sb.ToString();
+    }
+
+    private void UpdateDetails()
+    {
+        if (_details == null) return;
+        var sel = SelectedProfiles();
+        if (sel.Count == 0)
+        {
+            _details.SetMessage(
+                "Выберите прокси в списке, чтобы увидеть подробности.\r\n\r\n" +
+                "1. Нажмите «Найти прокси» или добавьте прокси вручную.\r\n" +
+                "2. Нажмите «Проверить все» — программа определит тип, анонимность, страну и скорость.\r\n" +
+                "3. Выберите рабочий прокси и нажмите «Включить прокси».\r\n\r\n" +
+                "Горячие клавиши: Ctrl+Alt+P — включить/выключить прокси, Ctrl+Alt+N — следующий рабочий прокси.\r\n" +
+                "Локальный прокси (для программ без системного прокси): «Ещё → Локальный прокси-сервер».");
+            return;
+        }
+        if (sel.Count != 1)
+        {
+            _details.SetMessage($"Выбрано прокси: {sel.Count}");
+            return;
+        }
+        var p = sel[0];
+        string country = string.IsNullOrEmpty(p.Country) ? "—" : $"{GeoDb.CountryName(p.Country)} ({p.Country})";
+        _details.SetItems(new (string, string)[]
+        {
+            ("Адрес", p.Address),
+            ("Тип", Kinds.ShortName(p.Kind)),
+            ("Статус", States.Russian(p.State)),
+            ("Задержка", p.LatencyMs > 0 && p.State != ProxyState.Dead ? $"{p.LatencyMs} мс" : "—"),
+            ("Анонимность", AnonText(p.State)),
+            ("Группа", string.IsNullOrEmpty(p.Group) ? "—" : p.Group),
+            ("IP выхода", string.IsNullOrEmpty(p.ExitIp) ? "—" : p.ExitIp),
+            ("Страна", country),
+            ("Источник", string.IsNullOrEmpty(p.Source) ? "вручную" : p.Source),
+            ("Проверен", string.IsNullOrEmpty(p.LastChecked) ? "—" : p.LastChecked),
+            ("Логин", string.IsNullOrEmpty(p.Username) ? "—" : p.Username),
+            ("Имя", string.IsNullOrEmpty(p.Name) ? p.Address : p.Name),
+            ("Заметка", string.IsNullOrEmpty(p.Note) ? "—" : p.Note),
+        });
+    }
+
+    private void ShowTab(bool log)
+    {
+        _log.Visible = log;
+        _details.Visible = !log;
+        _tabLog.Selected = log;
+        _tabDetails.Selected = !log;
+    }
+
+    private void SetProgress(int value, int max)
+    {
+        _progress.Maximum = Math.Max(1, max);
+        _progress.Value = Math.Clamp(value, 0, _progress.Maximum);
+        _progress.Visible = true;
+    }
+
+    private void HideProgress()
+    {
+        _progress.Visible = false;
+        _progress.Value = 0;
+    }
+
+    private void ShowHelp()
+    {
+        using var f = new HelpForm();
+        f.ShowDialog(this);
+    }
+
+    private void UpdateStatus()
+    {
+        if (_lblStatus == null) return;
+        _lblStatus.Text = _mode switch
+        {
+            SwitchMode.Direct => "Режим: прямое соединение",
+            SwitchMode.Manual => "Режим: прокси (вручную)",
+            SwitchMode.KeepAlive => $"Режим: Keep-Alive (каждые {Math.Max(5, _settings.KeepAliveIntervalSec)} с)",
+            SwitchMode.AutoSwitch => $"Режим: авто-переключение (каждые {AutoInterval()} с)",
+            _ => "",
+        };
+        var active = ActiveProfile();
+        if (_mode == SwitchMode.Direct || active == null)
+        {
+            _lblDot.ForeColor = Theme.Grey;
+            _lblHeaderState.Text = "Прокси выключен";
+            _lblHeaderHint.Text = "трафик идёт напрямую";
+            _btnToggleProxy.Text = "Включить прокси";
+            _btnToggleProxy.Kind = UiKind.Green;
+        }
+        else
+        {
+            _lblDot.ForeColor = Theme.Green;
+            string lat = active.LatencyMs > 0 ? $" · {active.LatencyMs} мс" : "";
+            string modeSuffix = _mode switch
+            {
+                SwitchMode.KeepAlive => " · keep-alive",
+                SwitchMode.AutoSwitch => " · автопереключение",
+                _ => "",
+            };
+            _lblHeaderState.Text = $"Активен: {active.Address}{lat}{modeSuffix}";
+            _lblHeaderHint.Text = _settings.LocalProxyEnabled ? "через локальный шлюз" : "системный прокси Windows";
+            _btnToggleProxy.Text = "Выключить прокси";
+            _btnToggleProxy.Kind = UiKind.Red;
+        }
+        _btnToggleProxy.Invalidate();
+        if (_miKeepAlive != null) _miKeepAlive.Checked = _mode == SwitchMode.KeepAlive;
+        if (_miAutoSwitch != null) _miAutoSwitch.Checked = _mode == SwitchMode.AutoSwitch;
+        if (_miLocalProxy != null) _miLocalProxy.Checked = _localProxy.IsRunning;
+        _miTrayDirect.Checked = _mode == SwitchMode.Direct;
+        _miTrayKeep.Checked = _mode == SwitchMode.KeepAlive;
+        _miTrayAuto.Checked = _mode == SwitchMode.AutoSwitch;
+        _miTrayLocal.Checked = _localProxy.IsRunning;
+        SyncAutoToggle();
+        UpdateLocalLabel();
+    }
+
+    private void SyncAutoToggle()
+    {
+        if (_toggleAuto == null || _cmbInterval == null) return;
+        _syncingAuto = true;
+        try
+        {
+            _toggleAuto.Checked = _mode == SwitchMode.AutoSwitch;
+            int seconds = _mode == SwitchMode.AutoSwitch
+                ? AutoInterval()
+                : (_settings.AutoSwitchIntervalSec > 0 ? _settings.AutoSwitchIntervalSec : 60);
+            int idx = NearestIntervalIndex(seconds);
+            if (_cmbInterval.SelectedIndex != idx) _cmbInterval.SelectedIndex = idx;
+        }
+        finally
+        {
+            _syncingAuto = false;
+        }
+    }
+
+    private static int NearestIntervalIndex(int seconds)
+    {
+        int best = 2;
+        int bestDiff = int.MaxValue;
+        for (int i = 0; i < IntervalSeconds.Length; i++)
+        {
+            int d = Math.Abs(IntervalSeconds[i] - seconds);
+            if (d < bestDiff)
+            {
+                bestDiff = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private void OnAutoToggle()
+    {
+        if (_syncingAuto || _toggleAuto == null) return;
+        if (_toggleAuto.Checked)
+        {
+            int iv = IntervalSeconds[Math.Clamp(_cmbInterval.SelectedIndex, 0, IntervalSeconds.Length - 1)];
+            _settings.AutoSwitchIntervalSec = iv;
+            SaveSettings();
+            var cur = ActiveProfile();
+            var next = cur != null && States.IsWorking(cur.State) ? cur : PickNextWorking(null);
+            if (next == null)
+            {
+                AppendLog("Автопереключение: " + NoWorkingMessage());
+                SyncAutoToggle();
+                return;
+            }
+            _autoTick = 0;
+            ConnectTo(next, SwitchMode.AutoSwitch);
+        }
+        else if (_mode == SwitchMode.AutoSwitch)
+        {
+            ApplyDirect();
+        }
+    }
+
+    private void OnIntervalChanged()
+    {
+        if (_syncingAuto || _cmbInterval == null) return;
+        int iv = IntervalSeconds[Math.Clamp(_cmbInterval.SelectedIndex, 0, IntervalSeconds.Length - 1)];
+        if (_settings.AutoSwitchIntervalSec == iv) return;
+        _settings.AutoSwitchIntervalSec = iv;
+        SaveSettings();
+        if (_mode == SwitchMode.AutoSwitch)
+        {
+            _autoTick = 0;
+            UpdateStatus();
+            AppendLog($"Интервал автопереключения: {iv} с.");
+        }
+    }
+
+    private void UpdateLocalLabel()
+    {
+        if (_lblLocal == null) return;
+        if (_localProxy.IsRunning)
+        {
+            _lblLocal.Text =
+                $"Лок. прокси :{_localProxy.HttpPort}/:{_localProxy.SocksPort} · соед. {_localProxy.ActiveConnections} · " +
+                $"↑{FmtBytes(_localProxy.BytesUp)} ↓{FmtBytes(_localProxy.BytesDown)}";
+        }
+        else
+        {
+            _lblLocal.Text = "Лок. прокси: выкл";
+        }
+    }
+
+    private static string FmtBytes(long b) =>
+        b < 1024 ? $"{b} Б" : b < 1048576 ? $"{b / 1024.0:0.0} КБ" : $"{b / 1048576.0:0.0} МБ";
+
+    private int AutoInterval() => _settings.AutoSwitchIntervalSec <= 0 ? 60 : _settings.AutoSwitchIntervalSec;
+
+    private List<ProxyProfile> SelectedProfiles()
+    {
+        var res = new List<ProxyProfile>();
+        foreach (ListViewItem it in _list.SelectedItems)
+            if (it.Tag is ProxyProfile p) res.Add(p);
+        return res;
+    }
+
+    private ProxyProfile? SingleSelected()
+    {
+        var sel = SelectedProfiles();
+        return sel.Count == 1 ? sel[0] : null;
+    }
+
+    // -------------------------------------------------------------- actions
+
+    private void ConnectSelected()
+    {
+        var sel = SelectedProfiles();
+        if (sel.Count == 0)
+        {
+            AppendLog("Выберите прокси в списке.");
+            return;
+        }
+        ConnectTo(sel[0], SwitchMode.Manual);
+    }
+
+    private void ConnectTo(ProxyProfile p, SwitchMode mode, bool switchSystemProxy = true)
+    {
+        if (switchSystemProxy)
+        {
+            try
+            {
+                SystemProxy.SetProxy(p, _settings.BypassList);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Не удалось изменить системный прокси: " + ex.Message);
+                return;
+            }
+        }
+        _activeId = p.Id;
+        _mode = mode;
+        SaveSettings();
+        string suffix = mode switch
+        {
+            SwitchMode.KeepAlive => " (Keep-Alive)",
+            SwitchMode.AutoSwitch => " (авто-переключение)",
+            _ => "",
+        };
+        AppendLog($"Активен прокси {p.Name} [{p.Address}]{suffix}.");
+        try
+        {
+            _tray.ShowBalloonTip(2000, "ProxyGate", $"Активен прокси: {p.Address}", ToolTipIcon.Info);
+        }
+        catch
+        {
+            // balloon tips may be disabled by the system
+        }
+        UpdateStatus();
+        RefreshList();
+    }
+
+    private void ApplyDirect(bool switchSystemProxy = true)
+    {
+        if (switchSystemProxy)
+        {
+            try
+            {
+                SystemProxy.SetDirect();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Не удалось отключить прокси: " + ex.Message);
+                return;
+            }
+        }
+        bool wasActive = _mode != SwitchMode.Direct;
+        _activeId = null;
+        _mode = SwitchMode.Direct;
+        SaveSettings();
+        if (wasActive) AppendLog("Прямое соединение (без прокси).");
+        UpdateStatus();
+        RefreshList();
+    }
+
+    private ProxyProfile? PickNextWorking(string? excludeId) =>
+        ProxySelector.PickNext(_profiles, excludeId, _settings);
+
+    private string NoWorkingMessage() =>
+        _profiles.Any(p => States.IsWorking(p.State))
+            ? "Нет рабочих прокси по правилам выбора: " + ProxySelector.DescribeRules(_settings) + "."
+            : "Нет проверенных рабочих прокси для переключения. Сначала выполните проверку.";
+
+    private void SwitchToNext(SwitchMode mode, bool switchSystemProxy = true)
+    {
+        var cur = ActiveProfile();
+        var next = PickNextWorking(cur?.Id);
+        if (next == null)
+        {
+            AppendLog(NoWorkingMessage());
+            return;
+        }
+        ConnectTo(next, mode, switchSystemProxy);
+    }
+
+    private void StartMode(SwitchMode mode)
+    {
+        var cur = ActiveProfile();
+        if (cur != null && States.IsWorking(cur.State))
+        {
+            ConnectTo(cur, mode);
+            return;
+        }
+        var next = PickNextWorking(null);
+        if (next == null)
+        {
+            AppendLog(NoWorkingMessage());
+            UpdateStatus();
+            return;
+        }
+        ConnectTo(next, mode);
+    }
+
+    private void ToggleProxy()
+    {
+        if (_mode == SwitchMode.Direct)
+        {
+            var cur = ActiveProfile();
+            var next = cur != null && States.IsWorking(cur.State) ? cur : PickNextWorking(null);
+            if (next == null)
+            {
+                AppendLog("Включение прокси: " + NoWorkingMessage());
+                return;
+            }
+            ConnectTo(next, SwitchMode.Manual);
+        }
+        else
+        {
+            ApplyDirect();
+            AppendLog("Прокси выключен.");
+        }
+    }
+
+    // -------------------------------------------------------------- connection check
+
+    private void OpenConnectionCheck()
+    {
+        var active = ActiveProfile();
+        using var f = new ConnectionCheckForm(active, BuildOptions(), _geo);
+        f.ShowDialog(this);
+        if (f.Result != null)
+        {
+            string who = active != null ? $"через {active.Address}" : "напрямую";
+            AppendLog($"Проверка соединения ({who}): {f.Result.Summary}");
+            foreach (var w in f.Result.LeakWarnings)
+                AppendLog("  Утечка: " + w);
+        }
+    }
+
+    // -------------------------------------------------------------- local proxy
+
+    private void ToggleLocalProxy()
+    {
+        _settings.LocalProxyEnabled = !_settings.LocalProxyEnabled;
+        SaveSettings();
+        ApplyLocalProxySetting();
+    }
+
+    private void ApplyLocalProxySetting()
+    {
+        if (_settings.LocalProxyEnabled)
+        {
+            if (_localProxy.IsRunning &&
+                _localProxy.HttpPort == _settings.LocalHttpPort &&
+                _localProxy.SocksPort == _settings.LocalSocksPort)
+            {
+                UpdateStatus();
+                return;
+            }
+            StopLocalProxy();
+            StartLocalProxy();
+        }
+        else
+        {
+            StopLocalProxy();
+        }
+        UpdateStatus();
+    }
+
+    private void StartLocalProxy()
+    {
+        try
+        {
+            _localProxy.Start(_settings.LocalHttpPort, _settings.LocalSocksPort, ActiveProfile);
+            AppendLog($"Локальный прокси запущен: HTTP 127.0.0.1:{_localProxy.HttpPort}, SOCKS5 127.0.0.1:{_localProxy.SocksPort}.");
+        }
+        catch (Exception ex)
+        {
+            _settings.LocalProxyEnabled = false;
+            SaveSettings();
+            AppendLog($"Не удалось запустить локальный прокси (порты {_settings.LocalHttpPort}/{_settings.LocalSocksPort}): {ex.Message}");
+        }
+        UpdateStatus();
+    }
+
+    private void StopLocalProxy()
+    {
+        if (_localProxy.IsRunning)
+        {
+            _localProxy.Stop();
+            AppendLog("Локальный прокси остановлен.");
+        }
+        UpdateStatus();
+    }
+
+    // -------------------------------------------------------------- geo / updates
+
+    private async Task InitGeoAsync(bool force)
+    {
+        if (_geoBusy)
+        {
+            if (force) AppendLog("Операция с базой стран уже идёт.");
+            return;
+        }
+        _geoBusy = true;
+        string path = _store.GeoPath;
+        try
+        {
+            if (!force && _geo.Count == 0 && File.Exists(path))
+            {
+                try
+                {
+                    await Task.Run(() => _geo.LoadFromFile(path));
+                }
+                catch
+                {
+                    // treat a broken cache file as empty; it will be re-downloaded below
+                }
+            }
+
+            bool need = force ||
+                        (_settings.AutoUpdateGeo && !string.IsNullOrWhiteSpace(_settings.GeoUrl) &&
+                         (!File.Exists(path) || DateTime.UtcNow - File.GetLastWriteTimeUtc(path) > TimeSpan.FromDays(7)));
+
+            if (need)
+            {
+                if (string.IsNullOrWhiteSpace(_settings.GeoUrl))
+                {
+                    if (force) AppendLog("URL базы стран не задан (Настройки → Страны).");
+                }
+                else
+                {
+                    AppendLog(force ? "Обновление базы стран (IP2Country)…" : "Загрузка базы стран (IP2Country)…");
+                    var db = await GeoDb.DownloadAsync(_settings.GeoUrl, path);
+                    _geo.CopyFrom(db);
+                    AppendLog($"База стран готова: {_geo.Count} диапазонов IP.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog("База стран: " + ex.Message);
+        }
+        finally
+        {
+            _geoBusy = false;
+        }
+        ApplyCountriesAndRefresh();
+    }
+
+    private void ApplyCountriesAndRefresh()
+    {
+        if (_profiles.Count == 0) return;
+        foreach (var p in _profiles)
+        {
+            // Never erase a country that is already known (for example, set for a domain host by hand).
+            string c = _geo.Lookup(p.Host);
+            if (c.Length > 0 && c != p.Country) p.Country = c;
+        }
+        if (!IsDisposed && IsHandleCreated) RefreshList();
+    }
+
+    private string GeoInfoText()
+    {
+        string path = _store.GeoPath;
+        if (_geo.Count == 0) return "База стран не загружена";
+        string date = File.Exists(path) ? File.GetLastWriteTime(path).ToString("dd.MM.yyyy") : "—";
+        return $"База стран: {_geo.Count} диапазонов IP, файл от {date}";
+    }
+
+    private async Task CheckUpdatesAsync(bool silent)
+    {
+        if (_updating) return;
+        if (string.IsNullOrWhiteSpace(_settings.UpdateUrl))
+        {
+            if (!silent) AppendLog("URL манифеста обновлений не задан (Настройки → Обновления).");
+            return;
+        }
+        _updating = true;
+        try
+        {
+            var manifest = await Updates.FetchManifestAsync(_settings.UpdateUrl);
+            if (manifest == null)
+            {
+                AppendLog("Манифест обновлений пуст или некорректен.");
+                return;
