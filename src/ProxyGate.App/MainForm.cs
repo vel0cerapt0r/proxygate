@@ -1818,7 +1818,7 @@ public sealed class MainForm : Form
     /// Downloads enabled scheduled sources that were never loaded (for example, right after they were added).
     private Task LoadNewSourcesAsync()
     {
-        if (!_settings.AutoRefreshSources || _downloading) return Task.CompletedTask;
+        if (!_settings.AllowBackgroundNetwork || _downloading) return Task.CompletedTask;
         var fresh = _settings.Sources
             .Where(s => s.Enabled && s.RefreshMinutes > 0 && string.IsNullOrWhiteSpace(s.LastLoadedUtc) &&
                         ProxySourceCatalog.IsValidUrl(s.Url))
