@@ -1,0 +1,51 @@
+name: Build ProxyGate portable for Windows
+
+on:
+  push:
+    branches:
+      - main
+      - "hardening/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Run CoreCheck tests
+        run: dotnet run --project tests\CoreCheck\CoreCheck.csproj -c Release
+
+      - name: Publish portable folder
+        run: dotnet publish src\ProxyGate.App\ProxyGate.App.csproj -c Release -r win-x64 --self-contained true -o dist -p:PublishSingleFile=false -p:PublishTrimmed=false -p:PublishReadyToRun=false -p:EnableWindowsTargeting=true
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: Compress-Archive -Path dist\* -DestinationPath ProxyGate-1.5.1-Portable-win-x64.zip -Force
+
+      - name: Verify package
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist\ProxyGate.exe)) { throw "ProxyGate.exe missing" }
+          if (-not (Test-Path ProxyGate-1.5.1-Portable-win-x64.zip)) { throw "Portable ZIP missing" }
+          Get-FileHash ProxyGate-1.5.1-Portable-win-x64.zip -Algorithm SHA256
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProxyGate-1.5.1-Portable-Windows-x64
+          path: ProxyGate-1.5.1-Portable-win-x64.zip
+          if-no-files-found: error
+          retention-days: 14
