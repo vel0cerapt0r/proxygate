@@ -735,7 +735,7 @@ var cloneFav = sortList[4].Clone();
 Check(cloneFav.Favorite && cloneFav.Host == sortList[4].Host && cloneFav.Id != sortList[4].Id, "clone keeps favorite flag");
 var newSettings = new AppSettings();
 Check(newSettings.Threads == 4 && newSettings.CheckDelayMs == 100, $"defaults: threads={newSettings.Threads} delay={newSettings.CheckDelayMs}");
-Check(!newSettings.DownloadOnStartup && !newSettings.AutoUpdateGeo && !newSettings.AutoCheckNew && !newSettings.CheckUpdatesOnStartup, "defaults: automatic downloads, geo updates, mass checks and update checks are off");
+Check(!newSettings.AutoRefreshSources && !newSettings.DownloadOnStartup && !newSettings.AutoUpdateGeo && !newSettings.AutoCheckNew && !newSettings.CheckUpdatesOnStartup, "defaults: automatic network activity and mass checks are off");
 
 Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECK(S) FAILED");
 Environment.Exit(failures == 0 ? 0 : 1);
