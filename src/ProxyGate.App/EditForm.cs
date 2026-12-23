@@ -63,8 +63,8 @@ public sealed class EditForm : Form
         Controls.Add(_note);
         y += 58;
 
-        var ok = new Button { Text = "OK", Location = new Point(264, y), Width = 90, Height = 28 };
-        var cancel = new Button { Text = "Отмена", Location = new Point(360, y), Width = 90, Height = 28 };
+        var ok = new UiButton { Text = "OK", Kind = UiKind.Primary, Location = new Point(264, y), Width = 90, Height = 28 };
+        var cancel = new UiButton { Text = "Отмена", Kind = UiKind.Normal, Location = new Point(360, y), Width = 90, Height = 28 };
         ok.Click += OnOk;
         cancel.DialogResult = DialogResult.Cancel;
         Controls.Add(ok);
@@ -99,6 +99,7 @@ public sealed class EditForm : Form
             ProxyKind.Socks5 => 3,
             _ => 0,
         };
+        Theme.StyleDialog(this);
     }
 
     private static Label MakeLabel(string text, int x, int y) => new()
