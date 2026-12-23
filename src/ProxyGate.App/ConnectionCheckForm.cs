@@ -13,9 +13,9 @@ public sealed class ConnectionCheckForm : Form
     private readonly GeoDb _geo;
     private readonly TextBox _report = new();
     private readonly Label _status = new();
-    private readonly Button _btnRun = new();
-    private readonly Button _btnCopy = new();
-    private readonly Button _btnClose = new();
+    private readonly UiButton _btnRun = new();
+    private readonly UiButton _btnCopy = new();
+    private readonly UiButton _btnClose = new();
     private ConnectionReport? _last;
     private CancellationTokenSource? _cts;
     private bool _running;
@@ -60,26 +60,38 @@ public sealed class ConnectionCheckForm : Form
             Padding = new Padding(8, 9, 8, 9),
         };
         _btnClose.Text = "Закрыть";
+        _btnClose.Kind = UiKind.Normal;
         _btnClose.Width = 90;
         _btnClose.Height = 28;
         _btnClose.Click += (_, _) => Close();
         _btnCopy.Text = "Копировать отчёт";
+        _btnCopy.Kind = UiKind.Normal;
         _btnCopy.Width = 140;
         _btnCopy.Height = 28;
         _btnCopy.Click += OnCopy;
         _btnRun.Text = "Повторить";
+        _btnRun.Kind = UiKind.Primary;
         _btnRun.Width = 100;
         _btnRun.Height = 28;
         _btnRun.Click += async (_, _) => await RunAsync();
+        _btnClose.Margin = new Padding(6, 0, 0, 0);
+        _btnCopy.Margin = new Padding(6, 0, 0, 0);
+        _btnRun.Margin = new Padding(6, 0, 0, 0);
         buttons.Controls.AddRange(new Control[] { _btnClose, _btnCopy, _btnRun });
+        buttons.BackColor = Theme.Bg;
 
-        var spacer = new Panel { Dock = DockStyle.Top, Height = 6 };
+        var spacer = new Panel { Dock = DockStyle.Top, Height = 6, BackColor = Theme.Bg };
 
         Controls.Add(_report);
         Controls.Add(buttons);
         Controls.Add(spacer);
         Controls.Add(_status);
         CancelButton = _btnClose;
+        Theme.StyleDialog(this);
+        _status.ForeColor = Theme.Fg;
+        _report.BackColor = Theme.Panel;
+        _report.ForeColor = Theme.FgSoft;
+        buttons.BackColor = Theme.Bg;
 
         Shown += async (_, _) => await RunAsync();
         FormClosed += (_, _) =>
@@ -117,10 +129,10 @@ public sealed class ConnectionCheckForm : Form
         if (_running) return;
         _running = true;
         _btnRun.Enabled = false;
-        _status.ForeColor = SystemColors.ControlText;
         _status.Text = _proxy == null
             ? "Проверка выполняется напрямую (активный прокси не выбран)…"
             : $"Проверка через прокси {_proxy.Address}…";
+        _status.ForeColor = Theme.Fg;
         _report.Text = "Выполняется проверка. Это может занять несколько секунд…\r\n";
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
@@ -148,22 +160,22 @@ public sealed class ConnectionCheckForm : Form
             if (!rep.ViaProxy)
             {
                 _status.Text = "Прокси не выбран — проверка выполнена напрямую";
-                _status.ForeColor = Color.FromArgb(160, 105, 0);
+                _status.ForeColor = Theme.Yellow;
             }
             else if (!rep.ProxyReachable)
             {
                 _status.Text = "Прокси не отвечает: " + rep.Error;
-                _status.ForeColor = Color.Firebrick;
+                _status.ForeColor = Theme.Red;
             }
             else if (rep.HasLeaks)
             {
                 _status.Text = $"Обнаружены признаки утечки: {rep.LeakWarnings.Count}";
-                _status.ForeColor = Color.FromArgb(190, 80, 0);
+                _status.ForeColor = Theme.Yellow;
             }
             else
             {
                 _status.Text = "Утечек не найдено";
-                _status.ForeColor = Color.FromArgb(0, 120, 40);
+                _status.ForeColor = Theme.Green;
             }
         }
         catch (OperationCanceledException)
@@ -174,7 +186,7 @@ public sealed class ConnectionCheckForm : Form
         {
             _report.Text = "Ошибка проверки: " + ex.Message;
             _status.Text = "Ошибка проверки";
-            _status.ForeColor = Color.Firebrick;
+            _status.ForeColor = Theme.Red;
         }
         finally
         {

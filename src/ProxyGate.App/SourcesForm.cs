@@ -46,17 +46,17 @@ public sealed class SourcesForm : Form
         _list.Columns.Add("Последний раз", 85);
         _list.DoubleClick += (_, _) => EditSelected();
 
-        var add = new Button { Text = "Добавить…", Location = new Point(12, 374), Width = 100, Height = 28 };
+        var add = new UiButton { Text = "Добавить…", Kind = UiKind.Normal, Location = new Point(12, 374), Width = 100, Height = 28, Margin = new Padding(0) };
         add.Click += (_, _) => AddSource();
-        var edit = new Button { Text = "Изменить…", Location = new Point(120, 374), Width = 100, Height = 28 };
+        var edit = new UiButton { Text = "Изменить…", Kind = UiKind.Normal, Location = new Point(120, 374), Width = 100, Height = 28, Margin = new Padding(0) };
         edit.Click += (_, _) => EditSelected();
-        var del = new Button { Text = "Удалить", Location = new Point(228, 374), Width = 90, Height = 28 };
+        var del = new UiButton { Text = "Удалить", Kind = UiKind.Normal, Location = new Point(228, 374), Width = 90, Height = 28, Margin = new Padding(0) };
         del.Click += (_, _) => DeleteSelected();
-        var defaults = new Button { Text = "Стандартные", Location = new Point(326, 374), Width = 110, Height = 28 };
+        var defaults = new UiButton { Text = "Стандартные", Kind = UiKind.Normal, Location = new Point(326, 374), Width = 110, Height = 28, Margin = new Padding(0) };
         defaults.Click += (_, _) => AddDefaults();
-        var ok = new Button { Text = "OK", Location = new Point(462, 374), Width = 90, Height = 28 };
+        var ok = new UiButton { Text = "OK", Kind = UiKind.Primary, Location = new Point(462, 374), Width = 90, Height = 28, Margin = new Padding(0) };
         ok.Click += (_, _) => { DialogResult = DialogResult.OK; Close(); };
-        var cancel = new Button { Text = "Отмена", Location = new Point(558, 374), Width = 90, Height = 28 };
+        var cancel = new UiButton { Text = "Отмена", Kind = UiKind.Normal, Location = new Point(558, 374), Width = 90, Height = 28, Margin = new Padding(0) };
         cancel.DialogResult = DialogResult.Cancel;
 
         Controls.AddRange(new Control[] { info, _list, add, edit, del, defaults, ok, cancel });
@@ -65,6 +65,7 @@ public sealed class SourcesForm : Form
 
         foreach (var s in _sources) AddRow(s);
         if (_list.Items.Count > 0) _list.Items[0].Selected = true;
+        Theme.StyleDialog(this);
     }
 
     private ProxySourceDef? Selected =>
@@ -195,9 +196,9 @@ internal sealed class SourceEditForm : Form
         };
         Controls.Add(info);
 
-        var ok = new Button { Text = "OK", Location = new Point(270, 322), Width = 90, Height = 28 };
+        var ok = new UiButton { Text = "OK", Kind = UiKind.Primary, Location = new Point(270, 322), Width = 90, Height = 28, Margin = new Padding(0) };
         ok.Click += OnOk;
-        var cancel = new Button { Text = "Отмена", Location = new Point(366, 322), Width = 90, Height = 28 };
+        var cancel = new UiButton { Text = "Отмена", Kind = UiKind.Normal, Location = new Point(366, 322), Width = 90, Height = 28, Margin = new Padding(0) };
         cancel.DialogResult = DialogResult.Cancel;
         Controls.Add(ok);
         Controls.Add(cancel);
@@ -211,6 +212,7 @@ internal sealed class SourceEditForm : Form
         _pass.Text = Source.Password;
         _interval.Value = Math.Clamp(Source.RefreshMinutes, 0, (int)_interval.Maximum);
         _enabled.Checked = Source.Enabled;
+        Theme.StyleDialog(this);
     }
 
     private void AddRow(string label, Control ctl, ref int y)
