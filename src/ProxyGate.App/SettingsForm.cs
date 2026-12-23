@@ -10,6 +10,7 @@ public sealed class SettingsForm : Form
     private readonly TextBox _url = new();
     private readonly NumericUpDown _timeout = new();
     private readonly NumericUpDown _threads = new();
+    private readonly NumericUpDown _checkDelay = new();
     private readonly NumericUpDown _keepAlive = new();
     private readonly NumericUpDown _autoSwitch = new();
     private readonly TextBox _bypass = new();
@@ -58,12 +59,15 @@ public sealed class SettingsForm : Form
         AddRow(pCheck, "Таймаут, мс", _timeout, ref y, 130);
         ConfigureNum(_threads, 1, 128, 1);
         AddRow(pCheck, "Потоков проверки", _threads, ref y, 130);
+        ConfigureNum(_checkDelay, 0, 5000, 10);
+        AddRow(pCheck, "Пауза после проверки, мс", _checkDelay, ref y, 130);
         ConfigureNum(_keepAlive, 5, 3600, 1);
         AddRow(pCheck, "Keep-Alive, сек", _keepAlive, ref y, 130);
         ConfigureNum(_autoSwitch, 0, 3600, 1);
-        AddRow(pCheck, "Авто-переключение, сек (0 = выкл)", _autoSwitch, ref y, 130);
+        AddRow(pCheck, "Авто-переключение, сек (0 = 60)", _autoSwitch, ref y, 130);
         AddRow(pCheck, "Исключения (без прокси)", _bypass, ref y, 410);
-        var lCheck = MakeInfo(pCheck, "Цель проверки должна возвращать JSON с полем origin и объектом headers (например, httpbin.org/get) — тогда определяется уровень анонимности и IP выхода.", 16, y + 4, 540, 70);
+        var lCheck = MakeInfo(pCheck, "Цель проверки должна возвращать JSON с полем origin и объектом headers (например, httpbin.org/get) — тогда определяется уровень анонимности и IP выхода.\r\n" +
+            "Меньше потоков и пауза между проверками снижают нагрузку на сеть и вероятность ложного срабатывания Kaspersky Endpoint Security. По умолчанию: 8 потоков и пауза 30 мс.", 16, y + 4, 540, 84);
         tabs.TabPages.Add(pCheck);
 
         // ---------------- Список ----------------
@@ -157,8 +161,8 @@ public sealed class SettingsForm : Form
             "Пример манифеста:\r\n" +
             "{\r\n  \"version\": \"1.2.0\",\r\n  \"url\": \"https://example.com/proxygate/ProxyGate.exe\",\r\n" +
             "  \"sha256\": \"<хеш SHA-256 файла>\",\r\n  \"notes\": \"Что нового\"\r\n}\r\n\r\n" +
-            "При установке обновления программа скачает новый файл, сверит SHA-256, заменит себя и перезапустится. " +
-            "Нужны права на запись в папку программы (не Program Files).",
+            "При установке обновления программа скачает новый файл, сверит SHA-256, переименует текущий exe " +
+            "и положит новый файл на его место без скриптов и PowerShell. Нужны права на запись в папку программы (не Program Files).",
             16, yu, 540, 230);
         tabs.TabPages.Add(pUpd);
 
@@ -186,6 +190,7 @@ public sealed class SettingsForm : Form
         _threads.Value = Math.Clamp(_s.Threads, 1, 128);
         _keepAlive.Value = Math.Clamp(_s.KeepAliveIntervalSec, 5, 3600);
         _autoSwitch.Value = Math.Clamp(_s.AutoSwitchIntervalSec, 0, 3600);
+        _checkDelay.Value = Math.Clamp(_s.CheckDelayMs, 0, 5000);
         _bypass.Text = _s.BypassList;
         _localEnabled.Checked = _s.LocalProxyEnabled;
         _localHttp.Value = Math.Clamp(_s.LocalHttpPort, 1024, 65535);
@@ -210,14 +215,15 @@ public sealed class SettingsForm : Form
         _allowCountries.Text = _s.AllowedCountries;
         _denyCountries.Text = _s.ExcludedCountries;
 
-        var ok = new Button { Text = "OK", Location = new Point(406, 412), Width = 90, Height = 28 };
-        var cancel = new Button { Text = "Отмена", Location = new Point(502, 412), Width = 90, Height = 28 };
+        var ok = new UiButton { Text = "OK", Kind = UiKind.Primary, Location = new Point(406, 412), Width = 90, Height = 28, Margin = new Padding(0) };
+        var cancel = new UiButton { Text = "Отмена", Kind = UiKind.Normal, Location = new Point(502, 412), Width = 90, Height = 28, Margin = new Padding(0) };
         ok.Click += OnOk;
         cancel.DialogResult = DialogResult.Cancel;
         Controls.Add(ok);
         Controls.Add(cancel);
         AcceptButton = ok;
         CancelButton = cancel;
+        Theme.StyleDialog(this);
     }
 
     private static Label MakeInfo(Control parent, string text, int x, int y, int w, int h)
@@ -284,6 +290,7 @@ public sealed class SettingsForm : Form
         _s.TestUrl = url;
         _s.TimeoutMs = (int)_timeout.Value;
         _s.Threads = (int)_threads.Value;
+        _s.CheckDelayMs = (int)_checkDelay.Value;
         _s.KeepAliveIntervalSec = (int)_keepAlive.Value;
         _s.AutoSwitchIntervalSec = (int)_autoSwitch.Value;
         _s.BypassList = _bypass.Text.Trim();
